@@ -54,6 +54,14 @@ H2FrameRecord >> detail [
 ]
 
 { #category : 'accessing' }
+H2FrameRecord >> directionName [
+
+	^ isSent
+		  ifTrue: [ 'sent' ]
+		  ifFalse: [ 'received' ]
+]
+
+{ #category : 'accessing' }
 H2FrameRecord >> flags [
 
 	^ flags
@@ -105,6 +113,17 @@ H2FrameRecord >> isSent [
 	^ isSent
 ]
 
+{ #category : 'accessing' }
+H2FrameRecord >> moreText [
+	"What there is to say beside the size. Often nothing."
+
+	| parts |
+	parts := OrderedCollection new.
+	isEndOfStream ifTrue: [ parts add: 'end of stream' ].
+	detail ifNotNil: [ parts add: detail asString ].
+	^ ', ' join: parts
+]
+
 { #category : 'printing' }
 H2FrameRecord >> printOn: aStream [
 
@@ -115,8 +134,7 @@ H2FrameRecord >> printOn: aStream [
 		<< typeName.
 	streamId = 0 ifFalse: [ aStream << ' stream ' << streamId asString ].
 	aStream << ', ' << size asString << ' bytes'.
-	isEndOfStream ifTrue: [ aStream << ', end of stream' ].
-	detail ifNotNil: [ aStream << ', ' << detail asString ]
+	self moreText ifNotEmpty: [ :text | aStream << ', ' << text ]
 ]
 
 { #category : 'accessing' }

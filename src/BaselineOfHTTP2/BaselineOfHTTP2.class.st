@@ -31,10 +31,11 @@ BaselineOfHTTP2 >> baseline: spec [
 				package: 'HTTP2-TLS' with: [ spec requires: #( 'HTTP2-Core' ) ];
 				package: 'HTTP2-Client' with: [ spec requires: #( 'HTTP2-TLS' ) ];
 				package: 'HTTP2-Server' with: [ spec requires: #( 'HTTP2-TLS' ) ];
+				package: 'HTTP2-Tools' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
 				package: 'HTTP2-HPACK-Tests' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
-				package: 'HTTP2-Tests' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
+				package: 'HTTP2-Tests' with: [ spec requires: #( 'HTTP2-Tools' ) ];
 				package: 'HTTP2-Checks' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
-				group: 'default' with: #( 'client' 'server' );
+				group: 'default' with: #( 'client' 'server' 'HTTP2-Tools' );
 				group: 'hpack' with: #( 'HTTP2-HPACK' );
 				group: 'client' with: #( 'HTTP2-Client' );
 				group: 'server' with: #( 'HTTP2-Server' );
