@@ -99,6 +99,13 @@ H2Server >> handlerPriority [
 	^ Processor userInterruptPriority
 ]
 
+{ #category : 'room for bodies' }
+H2Server >> heldBodyBytes [
+	"How many bytes the bodies of the running requests hold now."
+
+	^ budget used
+]
+
 { #category : 'initialization' }
 H2Server >> initialize [
 
@@ -148,6 +155,22 @@ H2Server >> logConnectionClosed: aTransport [
 				emit ]
 ]
 
+{ #category : 'room for bodies' }
+H2Server >> makeRoomFor: aStream [
+	"For the body of a request that begins. Answers false when too many requests hold bytes already. A whole body that never fits gets an answer that says so, see #readBodyOf:from:."
+
+	| room size |
+	aStream isWithoutBody ifTrue: [ ^ true ].
+	room := H2Room ofConnection: aStream connection budget ofServer: budget limits: limits.
+	room keepsBody: streamsBodies not.
+	aStream room: room.
+	size := aStream request contentLength.
+	streamsBodies
+		ifTrue: [ size := (size ifNil: [ limits streamWindow ]) min: (limits streamWindow min: limits maximumConnectionBodyBytes) ]
+		ifFalse: [ (size isNil or: [ size > limits maximumConnectionBodyBytes ]) ifTrue: [ size := 0 ] ].
+	^ room promise: size
+]
+
 { #category : 'starting and stopping' }
 H2Server >> makeRoomForSockets [
 	"A socket takes three of the semaphores that the VM can signal, and the VM has room for 256 of them at first. Pharo makes room 20 at a time, hence the last number."
@@ -178,6 +201,15 @@ H2Server >> onRequest: aBlock [
 	self onRequestRespond: aBlock
 ]
 
+{ #category : 'requests' }
+H2Server >> readBodyOf: aZnRequest from: aStream [
+
+	(aStream request contentLength ifNil: [ 0 ]) > limits maximumConnectionBodyBytes ifTrue: [ ZnEntityTooLarge signal ].
+	(H2RequestEntityReader on: aStream)
+		maximumSize: (self localOptions at: #maximumEntitySize);
+		readInto: aZnRequest
+]
+
 { #category : 'request handling' }
 H2Server >> readRequest: aStream timing: aTiming [
 	"The variable is for the Zinc of Pharo 13 and 14. The one of Pharo 15 looks at the options of its server."
@@ -203,56 +235,16 @@ H2Server >> readRequestSafely: aStream timing: aTiming [
 				  nil ]
 ]
 
-{ #category : 'room for bodies' }
-H2Server >> releaseRoomOf: aStream [
-
-	budget giveBack: aStream reservedSize.
-	aStream reservedSize: 0
-]
-
 { #category : 'requests' }
 H2Server >> requestFrom: aStream [
 
-	| request reader |
+	| request |
 	request := aStream request asZnRequest.
 	aStream connection transport peerAddress ifNotNil: [ :address | request headers at: ZnConstants remoteAddressHeader put: address ].
-	reader := H2EntityReader on: aStream.
 	streamsBodies
-		ifTrue: [ reader streamInto: request ]
-		ifFalse: [ reader readInto: request ].
+		ifTrue: [ (H2EntityReader on: aStream) streamInto: request ]
+		ifFalse: [ self readBodyOf: request from: aStream ].
 	^ request
-]
-
-{ #category : 'room for bodies' }
-H2Server >> reserveMoreRoomFor: aStream [
-	"A body whose length nobody said grows. A handler that reads its body itself does not keep it."
-
-	streamsBodies ifTrue: [ ^ self ].
-	(budget take: limits streamWindow within: limits maximumBodyBytes) ifFalse: [ H2NoRoom signal ].
-	aStream reservedSize: aStream reservedSize + limits streamWindow
-]
-
-{ #category : 'room for bodies' }
-H2Server >> reserveRoomFor: aStream [
-	"For the bytes that its body can take in memory. Answers false when too many requests hold bytes already."
-
-	| count isEnough |
-	count := self roomFor: aStream.
-	isEnough := budget take: count within: limits maximumBodyBytes.
-	isEnough ifTrue: [ aStream reservedSize: count ].
-	^ isEnough
-]
-
-{ #category : 'room for bodies' }
-H2Server >> roomFor: aStream [
-	"Zinc makes the whole array of a body with a known length at once. What a compressed body becomes is not known."
-
-	| length |
-	aStream isWithoutBody ifTrue: [ ^ 0 ].
-	length := aStream request contentLength ifNil: [ limits streamWindow ].
-	streamsBodies ifTrue: [ ^ length min: limits streamWindow ].
-	aStream request isCompressed ifTrue: [ length := SmallInteger maxVal ].
-	^ length min: (self localOptions at: #maximumEntitySize)
 ]
 
 { #category : 'accessing' }
@@ -362,10 +354,15 @@ H2Server >> transportOn: aSocket [
 
 { #category : 'request handling' }
 H2Server >> write: aZnResponse on: aStream [
-	"An answer to HEAD never has a body, an error does not either."
+	"An answer to HEAD never has a body, an error does not either. It keeps the length."
 
-	aStream request method = 'HEAD' ifTrue: [ aZnResponse clearEntity ].
-	(self writerFor: aZnResponse) writeOn: aStream
+	| response |
+	response := aZnResponse.
+	aStream request method = 'HEAD' ifTrue: [
+			response := aZnResponse copy
+				            clearEntity;
+				            yourself ].
+	(self writerFor: response) writeOn: aStream
 ]
 
 { #category : 'request handling' }
@@ -399,9 +396,11 @@ H2Server >> writeResponseBad: anException on: aStream timing: aTiming [
 
 { #category : 'request handling' }
 H2Server >> writeResponseSafely: aZnResponse on: aStream timing: aTiming [
-	"An entity can hold a file open."
+	"An entity can hold a file open. The answer itself stays as it is, for the handler can give it again."
 
-	[ super writeResponseSafely: aZnResponse on: aStream timing: aTiming ] ensure: [ aZnResponse clearEntity ]
+	| entity |
+	entity := aZnResponse entity.
+	[ super writeResponseSafely: aZnResponse on: aStream timing: aTiming ] ensure: [ entity ifNotNil: [ entity close ] ]
 ]
 
 { #category : 'private' }
@@ -412,10 +411,15 @@ H2Server >> writeResponseTerminationExceptionSet [
 
 { #category : 'requests' }
 H2Server >> writerFor: aZnResponse [
+	"The handler can keep its answer, so what has no body is a copy."
 
-	| code |
+	| code response |
 	code := aZnResponse code.
 	code < 200 ifTrue: [ H2MalformedMessage signal: ('A handler cannot answer {1} in HTTP/2' format: { code }) ].
-	(#( 204 205 304 ) includes: code) ifTrue: [ aZnResponse clearEntity ].
-	^ H2MessageWriter response: aZnResponse
+	response := aZnResponse.
+	(#( 204 205 304 ) includes: code) ifTrue: [
+			response := aZnResponse copy
+				            resetEntity: nil;
+				            yourself ].
+	^ H2MessageWriter response: response
 ]

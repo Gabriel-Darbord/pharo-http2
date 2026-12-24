@@ -9,7 +9,9 @@ I am a stream seen by the server: I get a request, and send its answer.
 When the answer is complete and the client still sends its body, nobody needs the rest. I then end with NO_ERROR (RFC 9113, 8.1).
 
 - request: the H2RequestHeaders;
-- isContinueExpected: the client waits for a 100 before it sends the body (RFC 9110, 10.1.1). It gets one when somebody reads.
+- isContinueExpected: the client waits for a 100 before it sends the body (RFC 9110, 10.1.1). It gets one when somebody reads;
+- room: the H2Room of the body in the memory of the server;
+- unpackedSize: how many bytes a compressed body has become, beside those that came.
 "
 Class {
 	#name : 'H2ServerStream',
@@ -17,8 +19,9 @@ Class {
 	#instVars : [
 		'request',
 		'isContinueExpected',
-		'reservedSize',
-		'isAnswered'
+		'isAnswered',
+		'room',
+		'unpackedSize'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -29,6 +32,14 @@ H2ServerStream >> atEnd [
 
 	self sendContinue.
 	^ super atEnd
+]
+
+{ #category : 'room for the body' }
+H2ServerStream >> countUnpacked: count [
+	"The compressed body has become so many bytes more."
+
+	unpackedSize := unpackedSize + count.
+	self growRoom
 ]
 
 { #category : 'frames' }
@@ -47,12 +58,18 @@ H2ServerStream >> endUnfinished [
 	self resetWith: (H2StreamEnded code: H2ErrorCode internalError text: 'The handler has not finished its answer')
 ]
 
+{ #category : 'room for the body' }
+H2ServerStream >> growRoom [
+
+	room ifNotNil: [ room bodyHasSize: self readSize + unpackedSize ]
+]
+
 { #category : 'initialization' }
 H2ServerStream >> initialize [
 
 	super initialize.
 	isContinueExpected := isAnswered := false.
-	reservedSize := 0
+	unpackedSize := 0
 ]
 
 { #category : 'testing' }
@@ -75,8 +92,19 @@ H2ServerStream >> readInto: aByteArray startingAt: anInteger count: count [
 	| read |
 	self sendContinue.
 	read := super readInto: aByteArray startingAt: anInteger count: count.
-	self readSize > reservedSize ifTrue: [ connection reserveMoreRoomFor: self ].
+	self growRoom.
 	^ read
+]
+
+{ #category : 'frames' }
+H2ServerStream >> receiveData: aFrame [
+	"A handler that does not read lets the bytes wait. It runs already, so the request must not look as if it could be sent again."
+
+	super receiveData: aFrame.
+	room ifNil: [ ^ self ].
+	[ room unreadBytesAre: self unreadSize ]
+		on: H2NoRoom , ZnEntityTooLarge
+		do: [ :error | H2StreamError signalCode: H2ErrorCode enhanceYourCalm text: 'The requests hold too many bytes' streamId: id ]
 ]
 
 { #category : 'frames' }
@@ -91,23 +119,23 @@ H2ServerStream >> receiveHeaders: headers endStream: aBoolean [
 	connection startHandlerOf: self
 ]
 
+{ #category : 'room for the body' }
+H2ServerStream >> releaseRoom [
+	"My handler is over."
+
+	room ifNotNil: [ room giveBack ]
+]
+
 { #category : 'accessing' }
 H2ServerStream >> request [
 
 	^ request
 ]
 
-{ #category : 'accessing' }
-H2ServerStream >> reservedSize [
-	"How many bytes of the server's budget are mine."
+{ #category : 'room for the body' }
+H2ServerStream >> room: anH2Room [
 
-	^ reservedSize
-]
-
-{ #category : 'accessing' }
-H2ServerStream >> reservedSize: anInteger [
-
-	reservedSize := anInteger
+	room := anH2Room
 ]
 
 { #category : 'sending' }

@@ -1,5 +1,5 @@
 "
-I count the bytes that all requests of a server hold together. Who wants to keep bytes takes them from me first, and gives them back later.
+I count the bytes that the requests of a server, or of one connection, hold together. Who wants to keep bytes takes them from me first, and gives them back later.
 
 	budget := H2Budget new.
 	budget take: 80 within: 100. ""true""
@@ -22,6 +22,12 @@ Class {
 H2Budget >> giveBack: count [
 
 	lock critical: [ used := used - count ]
+]
+
+{ #category : 'testing' }
+H2Budget >> hasRoomFor: count within: total [
+
+	^ used + count <= total
 ]
 
 { #category : 'initialization' }

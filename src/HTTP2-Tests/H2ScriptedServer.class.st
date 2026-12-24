@@ -64,19 +64,7 @@ H2ScriptedServer >> initialize [
 ]
 
 { #category : 'connections' }
-H2ScriptedServer >> releaseRoomOf: aStream [
-
-	
-]
-
-{ #category : 'connections' }
-H2ScriptedServer >> reserveMoreRoomFor: aStream [
-
-	
-]
-
-{ #category : 'connections' }
-H2ScriptedServer >> reserveRoomFor: aStream [
+H2ScriptedServer >> makeRoomFor: aStream [
 
 	^ true
 ]

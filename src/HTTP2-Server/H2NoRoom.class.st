@@ -1,5 +1,5 @@
 "
-I say that the bodies of all running requests together hold more bytes than the server allows. See H2ServerLimits>>#maximumBodyBytes. The client gets 503 Service Unavailable.
+I say that the bodies of all running requests together hold more bytes than the server allows, or those of one connection. See H2ServerLimits>>#maximumBodyBytes and #maximumConnectionBodyBytes. The client gets 503 Service Unavailable.
 
 	[ H2NoRoom signal ] on: H2NoRoom do: [ :error | error messageText ]
 "

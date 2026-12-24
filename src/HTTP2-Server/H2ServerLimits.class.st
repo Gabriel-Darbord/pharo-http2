@@ -3,6 +3,7 @@ I add to the limits of one connection those of a whole H2Server.
 
 - maximumConnections: a connection above this number is closed at once.
 - maximumBodyBytes: how many bytes the bodies of all requests may hold together. A request that does not fit any more is refused with REFUSED_STREAM, which says that it can be sent again later.
+- maximumConnectionBodyBytes: how many of them can belong to one connection, a quarter unless you say more. A larger body never fits, so it gets 413.
 - stopSeconds: how long the running requests have to finish when the server stops.
 
 	(H2Server on: 8080) limits
@@ -15,7 +16,8 @@ Class {
 	#instVars : [
 		'maximumConnections',
 		'maximumBodyBytes',
-		'stopSeconds'
+		'stopSeconds',
+		'maximumConnectionBodyBytes'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -47,6 +49,20 @@ H2ServerLimits >> maximumBodyBytes: anInteger [
 	"Counts at once, also for a server that runs."
 
 	maximumBodyBytes := anInteger
+]
+
+{ #category : 'accessing' }
+H2ServerLimits >> maximumConnectionBodyBytes [
+	"A quarter of all, so that one stranger cannot take the room of the others."
+
+	^ maximumConnectionBodyBytes ifNil: [ maximumBodyBytes // 4 ]
+]
+
+{ #category : 'accessing' }
+H2ServerLimits >> maximumConnectionBodyBytes: anInteger [
+	"Counts at once, also for a server that runs. nil for a quarter of #maximumBodyBytes."
+
+	maximumConnectionBodyBytes := anInteger
 ]
 
 { #category : 'accessing' }

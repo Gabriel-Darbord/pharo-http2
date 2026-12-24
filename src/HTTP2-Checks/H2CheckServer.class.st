@@ -3,7 +3,7 @@ I am the server that other programs are run against, on this machine only. check
 
 	H2CheckServer runWithCertificate: 'server.pem' key: 'server.key'
 
-I listen on three free ports, and say which: HTTP/2 without TLS, HTTP/2 with TLS, and HTTP/1.1 through Zinc, to compare. All three have the same answers:
+I listen on four free ports, and say which: HTTP/2 without TLS, HTTP/2 with TLS, HTTP/1.1 through Zinc, to compare, and HTTP/2 whose handlers get whole bodies, as H2Server does it by default. All have the same answers:
 
 - /echo: the body and the headers and trailers that begin with x-, as they came, while they still come. With the header x-abort-after the stream is reset after so many bytes;
 - /slow: a small answer after 20 ms;
@@ -20,7 +20,8 @@ Class {
 	#instVars : [
 		'plainServer',
 		'secureServer',
-		'zincServer'
+		'zincServer',
+		'wholeServer'
 	],
 	#category : 'HTTP2-Checks-Server',
 	#package : 'HTTP2-Checks',
@@ -144,21 +145,24 @@ H2CheckServer >> http2Servers [
 
 	^ {
 		  plainServer.
-		  secureServer }
+		  secureServer.
+		  wholeServer }
 ]
 
 { #category : 'initialization' }
 H2CheckServer >> initializeCertificate: aFileName key: otherFileName [
 
 	self initialize.
-	plainServer := H2Server on: 0.
-	secureServer := H2Server on: 0 certificate: aFileName key: otherFileName.
+	plainServer := (H2Server on: 0)
+		               streamsBodies: true;
+		               yourself.
+	secureServer := (H2Server on: 0 certificate: aFileName key: otherFileName)
+		                streamsBodies: true;
+		                yourself.
+	wholeServer := H2Server on: 0.
 	zincServer := ZnServer on: 0.
 	zincServer maximumNumberOfConcurrentConnections: 1000.
-	self http2Servers do: [ :each |
-			each
-				streamsBodies: true;
-				limits: self newLimits ].
+	self http2Servers do: [ :each | each limits: self newLimits ].
 	self servers do: [ :each |
 			each
 				bindingAddress: NetNameResolver loopBackAddress;
@@ -177,7 +181,7 @@ H2CheckServer >> newLimits [
 { #category : 'accessing' }
 H2CheckServer >> portsText [
 
-	^ 'listening plain={1} tls={2} zinc={3}' format: (self servers collect: [ :each | each port ])
+	^ 'listening plain={1} tls={2} whole={3} zinc={4}' format: (self servers collect: [ :each | each port ])
 ]
 
 { #category : 'answers' }

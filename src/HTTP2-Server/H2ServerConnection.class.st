@@ -7,6 +7,7 @@ A request that the client has cancelled still runs until its handler is done. So
 
 To end gently I first say that I will end, with a GOAWAY that refuses nothing, and a PING. When the answer to the PING has come, all requests that the client had sent before it knew are here. Then a second GOAWAY says which one is the last (RFC 9113, 6.8).
 
+- budget: the bytes that the bodies of my requests hold, an H2Budget;
 - runningCount: how many handlers run;
 - lastCallAt: when the first GOAWAY was sent;
 - isRefusing: the second one was sent.
@@ -18,7 +19,8 @@ Class {
 		'server',
 		'runningCount',
 		'lastCallAt',
-		'isRefusing'
+		'isRefusing',
+		'budget'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -35,6 +37,13 @@ H2ServerConnection class >> lastCallPayload [
 H2ServerConnection class >> sideName [
 
 	^ 'server'
+]
+
+{ #category : 'accessing' }
+H2ServerConnection >> budget [
+	"The bytes that the bodies of my requests hold, or are to hold."
+
+	^ budget
 ]
 
 { #category : 'times' }
@@ -66,7 +75,7 @@ H2ServerConnection >> endIfDrained [
 H2ServerConnection >> handle: aStream [
 
 	[ server handleStream: aStream ] ensure: [
-			server releaseRoomOf: aStream.
+			aStream releaseRoom.
 			lock critical: [ runningCount := runningCount - 1 ] ]
 ]
 
@@ -74,6 +83,7 @@ H2ServerConnection >> handle: aStream [
 H2ServerConnection >> initialize [
 
 	super initialize.
+	budget := H2Budget new.
 	runningCount := 0.
 	isRefusing := false
 ]
@@ -139,12 +149,6 @@ H2ServerConnection >> refuseNewStreams [
 	self endIfDrained
 ]
 
-{ #category : 'streams' }
-H2ServerConnection >> reserveMoreRoomFor: aStream [
-
-	server reserveMoreRoomFor: aStream
-]
-
 { #category : 'accessing' }
 H2ServerConnection >> runningCount [
 
@@ -161,7 +165,7 @@ H2ServerConnection >> server: anObject [
 H2ServerConnection >> startHandlerOf: aStream [
 	"The lock is held."
 
-	(server reserveRoomFor: aStream) ifFalse: [
+	(server makeRoomFor: aStream) ifFalse: [
 		H2StreamError signalCode: H2ErrorCode refusedStream text: 'The requests hold too many bytes' streamId: aStream id ].
 	runningCount := runningCount + 1.
 	self fork: [ self handle: aStream ] at: server handlerPriority named: 'request'

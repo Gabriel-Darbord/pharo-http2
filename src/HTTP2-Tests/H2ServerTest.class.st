@@ -69,6 +69,22 @@ H2ServerTest >> tearDown [
 	super tearDown
 ]
 
+{ #category : 'tests' }
+H2ServerTest >> testAnswerClosesItsFile [
+	"Also when the answer has no body."
+
+	| streams |
+	streams := OrderedCollection new.
+	server onRequest: [ :request |
+			streams add: 'Hello' asByteArray readStream.
+			(ZnResponse ok: (ZnStreamingEntity type: ZnMimeType textPlain length: 5))
+				in: [ :response | response entity stream: streams last ];
+				statusLine: (ZnStatusLine code: request uri lastPathSegment asInteger);
+				yourself ].
+	self assert: (client get: '/200') contents equals: 'Hello'.
+	self assert: (client get: '/304') code equals: 304
+]
+
 { #category : 'tests - errors' }
 H2ServerTest >> testAnswerThatBreaksARule [
 
@@ -92,6 +108,15 @@ H2ServerTest >> testAuthenticator [
 	request := client request: #GET path: '/'.
 	request setBasicAuthenticationUsername: 'foo' password: 'secret'.
 	self assert: (client execute: request) isSuccess
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testBodyThatNeverFits [
+	"No later attempt can help."
+
+	server limits maximumBodyBytes: 100000.
+	self assert: (client post: '/' contents: (ByteArray new: 90000)) code equals: 413.
+	self assert: (client post: '/' contents: (ByteArray new: 20000)) isSuccess
 ]
 
 { #category : 'tests - errors' }
@@ -240,6 +265,26 @@ H2ServerTest >> testRespond [
 	self assert: (client get: '/') code equals: 302
 ]
 
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testResponseThatIsKept [
+	"A handler can answer the same object again, as with ZnServer."
+
+	| kept notModified |
+	kept := ZnResponse ok: (ZnEntity text: 'kept').
+	notModified := (ZnResponse ok: (ZnEntity text: 'same'))
+		               statusLine: ZnStatusLine notModified;
+		               yourself.
+	server onRequest: [ :request |
+			request uri lastPathSegment = 'kept'
+				ifTrue: [ kept ]
+				ifFalse: [ notModified ] ].
+	3 timesRepeat: [
+			self assert: (client get: '/kept') contents equals: 'kept'.
+			self assert: (client get: '/other') code equals: 304 ].
+	self assert: kept contents equals: 'kept'.
+	self assert: notModified contents equals: 'same'
+]
+
 { #category : 'tests - end' }
 H2ServerTest >> testRestart [
 
@@ -257,7 +302,7 @@ H2ServerTest >> testRoomForBodies [
 	"The second body does not fit beside the first, and its request can be sent again later."
 
 	| peer |
-	server limits maximumBodyBytes: 1000.
+	server limits maximumConnectionBodyBytes: 1000.
 	peer := self newPeer.
 	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '600') } on: 1 endStream: false.
 	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '600') } on: 3 endStream: false.
@@ -275,7 +320,8 @@ H2ServerTest >> testRoomForBodiesOfUnknownLength [
 	| request |
 	server limits
 		streamWindow: 100000;
-		maximumBodyBytes: 250000.
+		maximumBodyBytes: 250000;
+		maximumConnectionBodyBytes: 300000.
 	request := client request: #POST path: '/'.
 	request entity:
 		(H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out | out nextPutAll: (ByteArray new: 190000) ]).
@@ -288,11 +334,96 @@ H2ServerTest >> testRoomForBodiesOfUnknownLength [
 	self assert: (client get: '/') isSuccess
 ]
 
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomForCompressedBodies [
+	"What counts is what they become in memory."
+
+	| request codes |
+	server limits maximumBodyBytes: 100000.
+	codes := #( 20000 60000 20000 ) collect: [ :size |
+			         request := client request: #POST path: '/' contents: (ZnEntity text: (String new: size withAll: $a)).
+			         request headers at: 'Content-Encoding' put: 'gzip'.
+			         (client execute: request) code ].
+	self assert: codes equals: #( 200 413 200 )
+]
+
 { #category : 'tests' }
 H2ServerTest >> testRoomForSockets [
 	"The VM signals no more semaphores than this, and each socket has three."
 
 	self assert: Smalltalk vm maxExternalSemaphores >= (server limits maximumConnections * 3)
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomForStreamedBodies [
+	"Only the bytes that wait for a handler count, and they come back when it is over."
+
+	| peer go |
+	go := Semaphore new.
+	server limits maximumBodyBytes: 100000.
+	server
+		streamsBodies: true;
+		onRequest: [ :request |
+				request uri lastPathSegment = 'wait' ifTrue: [ go wait ].
+				ZnResponse ok: (ZnEntity text: 'done') ].
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/wait') , { ('content-length' -> '20000') } on: 1 endStream: false.
+	self waitUntil: [ server connections first runningCount = 1 ].
+	self assert: server heldBodyBytes equals: 0.
+	self assert: (client post: '/' contents: (ByteArray new: 20000)) isSuccess.
+	peer sendData: (ByteArray new: 15000) on: 1 endStream: false.
+	self waitUntil: [ server heldBodyBytes = 15000 ].
+	go signal.
+	self waitUntil: [ server heldBodyBytes = 0 ]
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomForUnreadBodies [
+	"The stream ends when its bytes do not fit, and its request does not look as if it had not begun."
+
+	| peer go |
+	go := Semaphore new.
+	server limits
+		maximumBodyBytes: 20000;
+		maximumConnectionBodyBytes: 20000.
+	server
+		streamsBodies: true;
+		onRequest: [ :request |
+				go wait.
+				ZnResponse ok: (ZnEntity text: 'done') ].
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') on: 1 endStream: false.
+	peer sendData: (ByteArray new: 15000) on: 1 endStream: false.
+	peer sendData: (ByteArray new: 15000) on: 1 endStream: false.
+	self assert: (peer next: H2ResetFrame) code equals: H2ErrorCode enhanceYourCalm.
+	go signal.
+	self waitUntil: [ server heldBodyBytes = 0 ]
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomIsNotTakenByPromises [
+	"The length that a client announces takes nothing from the others."
+
+	| peer |
+	server limits maximumBodyBytes: 100000.
+	peer := self newPeer.
+	1 to: 11 by: 2 do: [ :each |
+	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '20000') } on: each endStream: false ].
+	self assert: (client post: '/' contents: 'hello') isSuccess
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomOfOneConnection [
+	"A client that sends its bodies and never ends them does not take all the room either."
+
+	| peer |
+	server limits maximumBodyBytes: 100000.
+	peer := self newPeer.
+	1 to: 11 by: 2 do: [ :each |
+			peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '16001') } on: each endStream: false.
+			peer sendData: (ByteArray new: 16000) on: each endStream: false ].
+	self assert: (peer next: H2ResetFrame) code equals: H2ErrorCode refusedStream.
+	self assert: (client post: '/' contents: (ByteArray new: 20000)) isSuccess
 ]
 
 { #category : 'tests - Zinc' }
