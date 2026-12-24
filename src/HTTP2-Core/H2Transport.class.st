@@ -8,6 +8,9 @@ Reading never waits: #receiveInto:startingAt: answers how many bytes were there.
 Class {
 	#name : 'H2Transport',
 	#superclass : 'Object',
+	#instVars : [
+		'takenAt'
+	],
 	#category : 'HTTP2-Core-Transport',
 	#package : 'HTTP2-Core',
 	#tag : 'Transport'
@@ -39,6 +42,13 @@ H2Transport >> destroy [
 	"Ends the connection at once."
 
 	self subclassResponsibility
+]
+
+{ #category : 'initialization' }
+H2Transport >> initialize [
+
+	super initialize.
+	takenAt := Time millisecondClockValue
 ]
 
 { #category : 'testing' }
@@ -84,9 +94,16 @@ H2Transport >> remoteAddress [
 
 { #category : 'sending' }
 H2Transport >> send: aByteArray count: count within: seconds [
-	"Sends the first bytes. Waits until the network has taken all of them, and signals H2TransportError when it does not."
+	"Sends the first bytes. Waits until the network has taken all of them, and signals H2TransportError when it takes nothing for so long."
 
 	self subclassResponsibility
+]
+
+{ #category : 'accessing' }
+H2Transport >> takenAt [
+	"When the network took bytes of mine for the last time, on the clock of milliseconds."
+
+	^ takenAt
 ]
 
 { #category : 'receiving' }

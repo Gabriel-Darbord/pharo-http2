@@ -88,9 +88,12 @@ H2Stream >> checkDataAllowed [
 { #category : 'frames' }
 H2Stream >> checkTimes [
 
+	| since |
 	(timeLimit isNotNil and: [ (Time millisecondsSince: startedAt) > timeLimit ]) ifTrue: [
 		^ self endForTime: 'The time limit is over' ].
-	(self isWaitingForPeer and: [ timeout isNotNil and: [ (Time millisecondsSince: progressAt) > timeout ] ]) ifTrue: [
+	timeout ifNil: [ ^ self ].
+	since := self waitingSince ifNil: [ ^ self ].
+	(Time millisecondsSince: since) > timeout ifTrue: [
 		self endForTime: ('The other side has done nothing for {1} ms' format: { timeout }) ]
 ]
 
@@ -264,15 +267,6 @@ H2Stream >> isQueued: aBoolean [
 H2Stream >> isRemoteEnded [
 
 	^ isRemoteEnded
-]
-
-{ #category : 'frames' }
-H2Stream >> isWaitingForPeer [
-	"The time that I wait for a free place on the connection does not count."
-
-	id ifNil: [ ^ false ].
-	sendQueue isNotEmpty ifTrue: [ ^ true ].
-	^ isRemoteEnded not and: [ receiveQueue isEmpty and: [ isReading or: [ isSendingDone ] ] ]
 ]
 
 { #category : 'receiving' }
@@ -511,6 +505,17 @@ H2Stream >> unsentSize [
 	"The bytes of the body that wait to be sent."
 
 	^ sendQueue size
+]
+
+{ #category : 'frames' }
+H2Stream >> waitingSince [
+	"When the other side did something for the last time while I waited for it, or nil when I do not wait. A body whose window is open only waits for the network and for the other streams."
+
+	sendQueue isNotEmpty ifTrue: [
+			^ sendWindow > 0
+				  ifTrue: [ progressAt max: connection takenAt ]
+				  ifFalse: [ progressAt ] ].
+	^ (isRemoteEnded not and: [ receiveQueue isEmpty and: [ isReading or: [ isSendingDone ] ] ]) ifTrue: [ progressAt ]
 ]
 
 { #category : 'private' }

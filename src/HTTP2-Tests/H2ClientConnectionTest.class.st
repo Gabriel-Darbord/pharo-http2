@@ -372,6 +372,19 @@ H2ClientConnectionTest >> testSilence [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testSilenceWithoutAPlace [
+	"The request waits for a place that the server never gives."
+
+	| stream |
+	self connect: { (H2Settings maximumStreams -> 0) }.
+	stream := self get.
+	stream timeout: 60.
+	self should: [ stream answer ] raise: H2Timeout.
+	self assert: connection waitingCount equals: 0.
+	self deny: connection isEnding
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testTimeLimit [
 
 	| stream |
@@ -391,6 +404,22 @@ H2ClientConnectionTest >> testTrailers [
 	peer sendHeaders: { ('sum' -> '0') } on: 1 endStream: true.
 	self assert: stream atEnd.
 	self assert: stream trailers fields first asAssociation equals: 'sum' -> '0'
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testWaitingWhileOthersEnd [
+	"As long as places become free, a request can wait longer than its time for silence."
+
+	| streams |
+	self connect: { (H2Settings maximumStreams -> 1) }.
+	streams := (1 to: 8) collect: [ :each |
+			           self get
+				           timeout: 400;
+				           yourself ].
+	streams withIndexDo: [ :each :index |
+			(Delay forMilliseconds: 100) wait.
+			self answer: 'Hello' on: index * 2 - 1.
+			self assert: (self bodyOf: each) equals: 'Hello' asByteArray ]
 ]
 
 { #category : 'tests' }

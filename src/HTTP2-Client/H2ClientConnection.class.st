@@ -17,7 +17,8 @@ Class {
 		'nextId',
 		'unopened',
 		'refused',
-		'answeredCount'
+		'answeredCount',
+		'placeAt'
 	],
 	#category : 'HTTP2-Client-Requests',
 	#package : 'HTTP2-Client',
@@ -88,6 +89,7 @@ H2ClientConnection >> initialize [
 	super initialize.
 	nextId := 1.
 	answeredCount := 0.
+	placeAt := openedAt.
 	unopened := OrderedCollection new.
 	refused := OrderedCollection new
 ]
@@ -143,6 +145,7 @@ H2ClientConnection >> openStreams [
 	[ unopened isNotEmpty and: [ streams size < self maximumStreams ] ] whileTrue: [
 			| stream |
 			stream := unopened removeFirst.
+			placeAt := Time millisecondClockValue.
 			self open: stream as: nextId.
 			nextId := nextId + 2.
 			self streamCanWrite: stream ].
@@ -157,6 +160,13 @@ H2ClientConnection >> ownSettings [
 		  (H2Settings enablePush -> 0).
 		  (H2Settings initialWindowSize -> limits streamWindow).
 		  (H2Settings maximumHeaderListSize -> limits maximumHeaderListSize) }
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> placeAt [
+	"When a stream got a place among the open ones for the last time, on the clock of milliseconds."
+
+	^ placeAt
 ]
 
 { #category : 'running' }

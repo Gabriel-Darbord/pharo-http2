@@ -56,7 +56,9 @@ Class {
 		'isAcknowledged',
 		'number',
 		'isPeerLeaving',
-		'windowUpdatesLeft'
+		'windowUpdatesLeft',
+		'windowClosedAt',
+		'sentSinceReceived'
 	],
 	#classInstVars : [
 		'lastNumber'
@@ -134,18 +136,9 @@ H2Connection >> breakWith: aString [
 
 { #category : 'frames' }
 H2Connection >> changeSetting: aNumber to: aValue [
-	"The windows of the open streams change with the setting. The window of the connection does not (RFC 9113, 6.9.2)."
 
-	| before growth |
-	before := remoteSettings initialWindowSize.
 	remoteSettings at: aNumber put: aValue.
-	aNumber = H2Settings headerTableSize ifTrue: [ ^ encoder maximumTableSize: aValue ].
-	growth := remoteSettings initialWindowSize - before.
-	growth = 0 ifTrue: [ ^ self ].
-	streams do: [ :each |
-			each sendWindow + growth > H2Settings largestWindowSize ifTrue: [
-				H2ConnectionError signalCode: H2ErrorCode flowControlError text: 'INITIAL_WINDOW_SIZE makes a window too large' ].
-			each growSendWindow: growth ]
+	aNumber = H2Settings headerTableSize ifTrue: [ encoder maximumTableSize: aValue ]
 ]
 
 { #category : 'times' }
@@ -181,9 +174,8 @@ H2Connection >> checkIgnored: streamId [
 H2Connection >> checkPeer [
 	"Asks the other side whether it is still there."
 
-	(self is: pingedAt olderThan: limits keepAliveAnswerSeconds) ifTrue: [
-		^ self breakWith: 'The other side does not answer any more' ].
-	(pingedAt isNil and: [ streams isNotEmpty and: [ self is: readAt olderThan: limits keepAliveSeconds ] ]) ifFalse: [ ^ self ].
+	pingedAt ifNotNil: [ ^ self checkPingAnswer ].
+	(streams isNotEmpty and: [ self is: readAt olderThan: limits keepAliveSeconds ]) ifFalse: [ ^ self ].
 	pingedAt := Time millisecondClockValue.
 	self send: (H2PingFrame payload: #[ 0 0 0 0 0 0 0 0 ])
 ]
@@ -194,6 +186,17 @@ H2Connection >> checkPieceOf: count from: anInteger [
 
 	(count < 256 and: [ count < anInteger and: [ smallFrames spend not ] ]) ifTrue: [
 		H2ConnectionError enhanceYourCalm: 'The windows are too small' ]
+]
+
+{ #category : 'times' }
+H2Connection >> checkPingAnswer [
+	"What was sent before can still lie in front of the PING. A slow reader that has got much gets the time for that, as long as the network takes more."
+
+	| isLate |
+	isLate := sentSinceReceived > H2Frame maximumSize
+		          ifTrue: [ self is: (pingedAt max: transport takenAt) olderThan: limits stallSeconds ]
+		          ifFalse: [ self is: pingedAt olderThan: limits keepAliveAnswerSeconds ].
+	isLate ifTrue: [ self breakWith: 'The other side does not answer any more' ]
 ]
 
 { #category : 'times' }
@@ -375,6 +378,17 @@ H2Connection >> giveConnectionCredit [
 ]
 
 { #category : 'windows' }
+H2Connection >> growSendWindows: anInteger [
+	"The windows of the open streams change with INITIAL_WINDOW_SIZE. The window of the connection does not (RFC 9113, 6.9.2)."
+
+	anInteger = 0 ifTrue: [ ^ self ].
+	streams do: [ :each |
+			each sendWindow + anInteger > H2Settings largestWindowSize ifTrue: [
+				H2ConnectionError signalCode: H2ErrorCode flowControlError text: 'INITIAL_WINDOW_SIZE makes a window too large' ].
+			each growSendWindow: anInteger ]
+]
+
+{ #category : 'windows' }
 H2Connection >> initialReceiveWindow [
 	"Until the other side has seen my SETTINGS, it can send what RFC 9113 allows without them."
 
@@ -419,7 +433,8 @@ H2Connection >> initializeState [
 H2Connection >> initializeTimes [
 
 	number := self class nextNumber.
-	openedAt := readAt := streamsAt := checkedAt := Time millisecondClockValue
+	sentSinceReceived := 0.
+	openedAt := readAt := streamsAt := checkedAt := windowClosedAt := Time millisecondClockValue
 ]
 
 { #category : 'initialization' }
@@ -618,6 +633,7 @@ H2Connection >> receive: aFrame [
 
 	readAt := Time millisecondClockValue.
 	pingedAt := nil.
+	sentSinceReceived := 0.
 	isFirstFrame ifTrue: [
 			(aFrame isSettings and: [ aFrame isAcknowledgment not ]) ifFalse: [
 				H2ConnectionError protocolError: 'The first frame is not SETTINGS' ].
@@ -719,9 +735,14 @@ H2Connection >> receiveReset: aFrame [
 
 { #category : 'frames' }
 H2Connection >> receiveSettings: aFrame [
+	"The open streams are visited once for each frame, and not for each of its entries (CVE-2020-11080)."
 
+	| before |
 	self countNuisance.
+	aFrame entries size > limits maximumSettings ifTrue: [ H2ConnectionError enhanceYourCalm: 'Too many entries in SETTINGS' ].
+	before := remoteSettings initialWindowSize.
 	aFrame entries do: [ :each | self changeSetting: each key to: each value ].
+	self growSendWindows: remoteSettings initialWindowSize - before.
 	self send: H2SettingsFrame acknowledgment.
 	isEstablished := true.
 	changed signalAll
@@ -900,6 +921,15 @@ H2Connection >> streams [
 	^ lock critical: [ streams values sorted: [ :one :other | one id <= other id ] ]
 ]
 
+{ #category : 'times' }
+H2Connection >> takenAt [
+	"Since when the bodies that wait have to wait: since the network took something, or since my window was used up."
+
+	^ sendWindow > 0
+		  ifTrue: [ transport takenAt ]
+		  ifFalse: [ windowClosedAt ]
+]
+
 { #category : 'running' }
 H2Connection >> tickWithStreams [
 	"How often I look at the times, in milliseconds."
@@ -976,7 +1006,8 @@ H2Connection >> writeBatch [
 
 	self fillBufferOrEnd ifFalse: [ ^ false ].
 	self logSentFrames.
-	transport send: buffer bytes count: buffer size within: limits transferSeconds.
+	sentSinceReceived := sentSinceReceived + buffer size.
+	transport send: buffer bytes count: buffer size within: limits stallSeconds.
 	buffer removeAll.
 	^ true
 ]
@@ -992,6 +1023,7 @@ H2Connection >> writeData: aByteArray of: aStream endStream: aBoolean [
 
 	self allowWindowUpdates.
 	sendWindow := sendWindow - aByteArray size.
+	sendWindow > 0 ifFalse: [ windowClosedAt := Time millisecondClockValue ].
 	self writeFrame: (H2DataFrame streamId: aStream id bytes: aByteArray endStream: aBoolean)
 ]
 

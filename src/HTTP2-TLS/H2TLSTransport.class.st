@@ -259,6 +259,12 @@ H2TLSTransport >> takeHandshakeStep [
 	^ isFinished
 ]
 
+{ #category : 'accessing' }
+H2TLSTransport >> takenAt [
+
+	^ transport takenAt
+]
+
 { #category : 'private' }
 H2TLSTransport >> tellingFailures: aBlock [
 

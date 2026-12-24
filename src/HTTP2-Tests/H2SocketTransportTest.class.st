@@ -78,6 +78,27 @@ H2SocketTransportTest >> testPeerThatDoesNotRead [
 ]
 
 { #category : 'tests' }
+H2SocketTransportTest >> testPeerThatReadsSlowly [
+	"The time counts from the last bytes that were taken, for a slow reader needs longer than that for all of them."
+
+	self withPairDo: [ :client :server |
+			| bytes size writer failure received |
+			bytes := ByteArray new: 100000.
+			size := 12000000.
+			writer := [
+				          [ client send: (ByteArray new: size) count: size within: 0.5 ]
+					          on: H2TransportError
+					          do: [ :error | failure := error ] ] forkAt: Processor activePriority + 1.
+			received := 0.
+			[ failure isNil and: [ received < size ] ] whileTrue: [
+					received := received + (server receiveInto: bytes startingAt: 1).
+					(Delay forMilliseconds: 10) wait ].
+			writer terminate.
+			self assert: failure isNil.
+			self assert: received equals: size ]
+]
+
+{ #category : 'tests' }
 H2SocketTransportTest >> testReadsWhileItWaitsToWrite [
 	"One wait takes the place of the other in the virtual machine, see H2SocketTransport."
 

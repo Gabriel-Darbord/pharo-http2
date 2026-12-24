@@ -119,3 +119,10 @@ H2ClientStream >> stopReading [
 
 	self cancel
 ]
+
+{ #category : 'frames' }
+H2ClientStream >> waitingSince [
+	"Without a number I wait for a place. When the server gives none to anybody, it does nothing for me."
+
+	^ id ifNil: [ progressAt max: connection placeAt ] ifNotNil: [ super waitingSince ]
+]

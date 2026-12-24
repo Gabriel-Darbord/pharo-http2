@@ -159,6 +159,7 @@ H2SocketTransport >> send: aByteArray count: count within: seconds [
 
 { #category : 'sending' }
 H2SocketTransport >> send: aByteArray startingAt: anInteger count: count within: seconds [
+	"The time begins again with each byte that is taken, for a slow reader is not one that has gone."
 
 	| start sent |
 	start := Time millisecondClockValue.
@@ -167,23 +168,25 @@ H2SocketTransport >> send: aByteArray startingAt: anInteger count: count within:
 			| taken |
 			taken := self sendNow: aByteArray startingAt: anInteger + sent count: count - sent.
 			sent := sent + taken.
-			taken = 0 ifTrue: [
-					(Time millisecondsSince: start) > (seconds * 1000) ifTrue: [
-						H2TransportError signal: ('The other side has taken nothing for {1} s' format: { seconds }) ].
-					self waitForRoom ] ]
+			taken > 0
+				ifTrue: [ start := takenAt ]
+				ifFalse: [ self waitForRoomSince: start within: seconds ] ]
 ]
 
 { #category : 'sending' }
 H2SocketTransport >> sendNow: aByteArray startingAt: anInteger count: count [
 	"Does not wait. Answers how many bytes were taken, 0 when there is no room."
 
-	^ self ifBroken: [ self signalClosed ] do: [
-			  socket isConnected ifFalse: [ self signalClosed ].
-			  socket
-				  primSocket: socket socketHandle
-				  sendData: aByteArray
-				  startIndex: anInteger
-				  count: count ]
+	| taken |
+	taken := self ifBroken: [ self signalClosed ] do: [
+			         socket isConnected ifFalse: [ self signalClosed ].
+			         socket
+				         primSocket: socket socketHandle
+				         sendData: aByteArray
+				         startIndex: anInteger
+				         count: count ].
+	taken > 0 ifTrue: [ takenAt := Time millisecondClockValue ].
+	^ taken
 ]
 
 { #category : 'sending' }
@@ -209,6 +212,14 @@ H2SocketTransport >> waitForRoom [
 
 	self wakeReader.
 	socket writeSemaphore ifNotNil: [ :semaphore | semaphore waitTimeoutMilliseconds: self class millisecondsBetweenAttempts ]
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> waitForRoomSince: aTime within: seconds [
+
+	(Time millisecondsSince: aTime) > (seconds * 1000) ifTrue: [
+		H2TransportError signal: ('The network has taken nothing for {1} s, so the other side does not read' format: { seconds }) ].
+	self waitForRoom
 ]
 
 { #category : 'receiving' }

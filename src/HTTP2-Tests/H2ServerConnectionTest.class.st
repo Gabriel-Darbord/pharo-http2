@@ -80,6 +80,27 @@ H2ServerConnectionTest >> post: streamId [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> readSlowly: anInteger [
+	"The windows are open, and the network takes a little every few milliseconds. Answers how many bytes of so many came."
+
+	| bytes received |
+	self serve: [ :stream |
+			stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+			stream write: (ByteArray new: anInteger).
+			stream finishSending ].
+	peer transport capacity: 2000.
+	peer sendSettings: { (H2Settings initialWindowSize -> 10000000) }.
+	peer send: (H2WindowUpdateFrame streamId: 0 increment: 10000000).
+	self ask: 1.
+	bytes := ByteArray new: 2000.
+	received := 0.
+	[ peer transport isOpen and: [ received < anInteger ] ] whileTrue: [
+			received := received + (peer transport receiveInto: bytes startingAt: 1).
+			(Delay forMilliseconds: 5) wait ].
+	^ received min: anInteger
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> requestHeaders [
 
 	^ {
@@ -577,6 +598,15 @@ H2ServerConnectionTest >> testManyPriorities [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testManySettingsInOneFrame [
+	"CVE-2020-11080. Each entry can move the windows of all streams."
+
+	self serveHello.
+	peer sendSettings: ((1 to: 2700) collect: [ :each | H2Settings initialWindowSize -> (65534 + (each \\ 2)) ]).
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testManyUnknownFrames [
 
 	limits
@@ -618,6 +648,21 @@ H2ServerConnectionTest >> testNoSettingsInTime [
 	limits handshakeSeconds: 0.05.
 	self startServing: [ :stream | stream cancel ].
 	self assertGoAway: H2ErrorCode settingsTimeout
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testNobodyReads [
+	"The windows are open, but the network takes nothing any more."
+
+	limits stallSeconds: 0.1.
+	self serve: [ :stream |
+			stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+			stream write: (ByteArray new: 1000000) ].
+	peer transport capacity: 2000.
+	peer sendSettings: { (H2Settings initialWindowSize -> 10000000) }.
+	peer send: (H2WindowUpdateFrame streamId: 0 increment: 10000000).
+	self ask: 1.
+	self assert: (connection waitUntilOver: 5000)
 ]
 
 { #category : 'tests' }
@@ -758,12 +803,44 @@ H2ServerConnectionTest >> testSettingsAreTheLimits [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testSettingsInTheirOrder [
+	"The last value of a frame counts, and moves the window of an open stream once."
+
+	self serve: [ :stream | stream atEnd ].
+	self post: 1.
+	peer sendSettings: {
+			(H2Settings initialWindowSize -> 0).
+			(H2Settings initialWindowSize -> 100000).
+			(H2Settings initialWindowSize -> 5) }.
+	self assert: (peer next: H2SettingsFrame) isAcknowledgment.
+	self assert: connection streams first sendWindow equals: 5
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testSlowFrame [
 
 	limits transferSeconds: 0.05.
 	self serveHello.
 	peer sendBytes: #[ 0 0 8 6 0 ].
 	self assertGoAway: H2ErrorCode protocolError
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testSlowReaderIsNotAway [
+	"A client that reads all the time says nothing meanwhile, and gets a PING only behind what was sent before."
+
+	limits
+		keepAliveSeconds: 0.1;
+		keepAliveAnswerSeconds: 0.1.
+	self assert: (self readSlowly: 300000) equals: 300000
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testSlowReaderIsNotStalled [
+	"The time counts from the last bytes that were taken."
+
+	limits stallSeconds: 0.15.
+	self assert: (self readSlowly: 300000) equals: 300000
 ]
 
 { #category : 'tests' }

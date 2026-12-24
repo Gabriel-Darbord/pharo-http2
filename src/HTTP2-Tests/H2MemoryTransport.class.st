@@ -118,7 +118,9 @@ H2MemoryTransport >> send: aByteArray count: count within: seconds [
 			(self isLeft or: [ peer isLeft ]) ifTrue: [ H2TransportError signal: 'The other side has closed the connection' ].
 			taken := peer take: aByteArray from: sent + 1 to: count.
 			sent := sent + taken.
-			taken = 0 ifTrue: [ (peer waitForRoom: seconds * 1000) ifTrue: [ H2TransportError signal: 'The other side does not read' ] ] ]
+			taken > 0
+				ifTrue: [ takenAt := Time millisecondClockValue ]
+				ifFalse: [ (peer waitForRoom: seconds * 1000) ifTrue: [ H2TransportError signal: 'The other side does not read' ] ] ]
 ]
 
 { #category : 'private' }
