@@ -31,11 +31,25 @@ import h2.errors
 import h2.events
 import h2.exceptions
 import h2.settings
+import h2.stream
+import h2.windows
 
 HOST = "127.0.0.1"
 MAXIMUM_SIZE = 10_000_000
 NOISE = random.Random(1).randbytes(1_048_583) * 11
 VISIBLE = [chr(code) for code in range(33, 127)]
+
+
+class WindowManager(h2.windows.WindowManager):
+    """A new INITIAL_WINDOW_SIZE can make a window negative. h2 then ends the connection even for
+    an empty DATA frame, which can always end a stream (RFC 9113, 6.9.1)."""
+
+    def window_consumed(self, size):
+        if size > 0:
+            super().window_consumed(size)
+
+
+h2.connection.WindowManager = h2.stream.WindowManager = WindowManager
 
 
 def log_uniform(rng, smallest, largest):

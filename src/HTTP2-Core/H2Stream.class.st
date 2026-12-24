@@ -343,13 +343,14 @@ H2Stream >> readSize [
 
 { #category : 'frames' }
 H2Stream >> receiveData: aFrame [
+	"The window can be negative, when my settings have made it smaller than what was on its way. Then only an empty frame fits."
 
 	| bytes |
 	isRemoteEnded ifTrue: [ self signalClosed ].
 	self checkDataAllowed.
-	receiveWindow := receiveWindow - aFrame payloadSize.
-	receiveWindow < 0 ifTrue: [
+	aFrame payloadSize > (receiveWindow max: 0) ifTrue: [
 		H2StreamError signalCode: H2ErrorCode flowControlError text: 'DATA does not fit in the window of the stream' streamId: id ].
+	receiveWindow := receiveWindow - aFrame payloadSize.
 	bytes := aFrame bytes.
 	receivedSize := receivedSize + bytes size.
 	(expectedSize isNotNil and: [ receivedSize > expectedSize ]) ifTrue: [ self signalWrongSize ].

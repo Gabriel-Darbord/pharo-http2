@@ -73,10 +73,10 @@ H2ClosedStreams >> remember: anInteger window: aWindow [
 
 { #category : 'accessing' }
 H2ClosedStreams >> take: count from: anInteger [
-	"Answers whether so many bytes still fit in the window of the stream that this side has reset."
+	"Answers whether so many bytes still fit in the window of the stream that this side has reset. None always fit, even when the window is negative."
 
 	| rest |
 	rest := (windows at: anInteger) - count.
 	windows at: anInteger put: rest.
-	^ rest >= 0
+	^ count = 0 or: [ rest >= 0 ]
 ]

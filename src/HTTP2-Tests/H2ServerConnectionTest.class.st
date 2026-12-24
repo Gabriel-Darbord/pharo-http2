@@ -290,6 +290,44 @@ H2ServerConnectionTest >> testDrain [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testEmptyDataFitsInNegativeWindow [
+	"Before the other side has seen my settings it can send more than they allow. The window is negative then, and an empty DATA frame still ends the stream (RFC 9113, 6.9.1 and 6.9.2)."
+
+	| gate |
+	gate := Semaphore new.
+	limits streamWindow: 10.
+	self startServing: [ :stream | gate wait ].
+	peer sendClientPreface.
+	peer sendSettings: #(  ).
+	self post: 1.
+	peer sendData: (ByteArray new: 100) on: 1 endStream: false.
+	peer send: H2SettingsFrame acknowledgment.
+	peer sendData: #[  ] on: 1 endStream: true.
+	peer send: (H2PingFrame payload: #[ 1 2 3 4 5 6 7 8 ]).
+	peer next: H2PingFrame.
+	self assert: connection streams first unreadSize equals: 100.
+	self assert: connection streams first receiveWindow equals: -90.
+	gate signal
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testEmptyDataFitsInNegativeWindowAfterReset [
+
+	limits streamWindow: 10.
+	self startServing: [ :stream | stream cancel ].
+	peer sendClientPreface.
+	peer sendSettings: #(  ).
+	self post: 1.
+	self assertReset: H2ErrorCode cancel on: 1.
+	peer sendData: (ByteArray new: 100) on: 1 endStream: false.
+	peer send: H2SettingsFrame acknowledgment.
+	peer sendData: #[  ] on: 1 endStream: true.
+	peer send: (H2PingFrame payload: #[ 1 2 3 4 5 6 7 8 ]).
+	peer next: H2PingFrame.
+	self deny: connection isEnding
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testEmptyFrames [
 	"CVE-2019-9518"
 
