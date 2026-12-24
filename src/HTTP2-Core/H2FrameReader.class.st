@@ -154,12 +154,13 @@ H2FrameReader >> readRestOf: aHeadersFrame [
 
 { #category : 'private' }
 H2FrameReader >> receiveMore: count [
+	"The other side can be faster than we are. Then I never wait, so the other connections and the process that writes get their turn here."
 
 	| received |
 	self makeRoomFor: count.
 	received := transport receiveInto: bytes startingAt: stop + 1.
 	stop := stop + received.
-	received > 0 ifTrue: [ ^ self ].
+	received > 0 ifTrue: [ ^ Processor yield ].
 	transport isOpen ifFalse: [ H2TransportError signal: 'The other side has closed the connection' ].
 	(startedAt isNil and: [ self available > 0 ]) ifTrue: [ startedAt := Time millisecondClockValue ].
 	connection waitForInput

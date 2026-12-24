@@ -162,9 +162,9 @@ class Peer:
             try:
                 moved = self.write_some()
             except h2.exceptions.ProtocolError:
-                if self.h2.state_machine.state == h2.connection.ConnectionState.CLOSED:
-                    return
-                raise
+                if self.h2.state_machine.state != h2.connection.ConnectionState.CLOSED:
+                    raise
+                self.is_over, moved = True, False  # The GOAWAY still has to go.
             if data := self.h2.data_to_send():
                 self.writer.write(data)
             try:

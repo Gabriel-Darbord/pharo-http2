@@ -15,8 +15,7 @@ of TLS, the others below it. Then the server must still answer, and hold no
 connection, no stream and no process of those that have gone.
 
 attacks does what is known to have hurt other servers, one attack after the other. Each
-must end with the end of its connection. Only WINDOW_UPDATE frames may come without end:
-they cost the server no more than the client, and the others must be served meanwhile.
+must end with the end of its connection, and another client must be served meanwhile.
 
 server listens on a free port and says which. It gives each client an answer with the same
 kinds of errors, for H2HostileServers.
@@ -104,9 +103,19 @@ def server_frames(rng):
     encoder = hpack.Encoder()
     frames = [frame(SETTINGS, payload=struct.pack(">HI", 3, 100)), frame(SETTINGS, ACK)]
     for stream in (1, 3):
-        frames.append(frame(HEADERS, END_HEADERS, stream, encoder.encode([(":status", "200"), ("content-length", "5")])))
+        frames.append(
+            frame(HEADERS, END_HEADERS, stream, encoder.encode([(":status", "200"), ("content-length", "5")]))
+        )
         frames.append(frame(DATA, rng.choice([0, END_STREAM]), stream, b"Hello"))
-        frames.append(rng.choice([frame(PING, payload=b"12345678"), frame(HEADERS, 5, stream, encoder.encode([("x", "y")])), frame(GOAWAY, payload=bytes(8))]))
+        frames.append(
+            rng.choice(
+                [
+                    frame(PING, payload=b"12345678"),
+                    frame(HEADERS, 5, stream, encoder.encode([("x", "y")])),
+                    frame(GOAWAY, payload=bytes(8)),
+                ]
+            )
+        )
     return frames
 
 
@@ -327,7 +336,9 @@ def rapid_reset():
     block = request("/slow")
     yield BEGIN
     for stream in odd_streams():
-        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, block) + frame(RST_STREAM, 0, stream, struct.pack(">I", 8))
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, block) + frame(
+            RST_STREAM, 0, stream, struct.pack(">I", 8)
+        )
 
 
 def made_you_reset():
@@ -355,9 +366,13 @@ def header_bomb():
     """CVE-2016-6581: one byte for each copy of a large header."""
     yield BEGIN
     encoder = hpack.Encoder()
-    first = encoder.encode([(":method", "GET"), (":scheme", "http"), (":authority", "a"), (":path", "/"), ("x", "y" * 4000)])
+    first = encoder.encode(
+        [(":method", "GET"), (":scheme", "http"), (":authority", "a"), (":path", "/"), ("x", "y" * 4000)]
+    )
     for stream in odd_streams():
-        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, (first if stream == 1 else b"\x82\x86\x84") + b"\xbe" * 12000)
+        yield frame(
+            HEADERS, END_HEADERS | END_STREAM, stream, (first if stream == 1 else b"\x82\x86\x84") + b"\xbe" * 12000
+        )
 
 
 def settings_flood():
@@ -390,6 +405,7 @@ def priority_flood():
 
 
 def window_flood():
+    """Cheap for the server, but it has no time for others while they come."""
     yield BEGIN
     while True:
         yield frame(WINDOW_UPDATE, payload=struct.pack(">I", 1))
@@ -436,7 +452,8 @@ def too_much_data():
 
 ENDING = [
     rapid_reset, made_you_reset, endless_headers, endless_empty_headers, header_bomb, settings_flood, ping_flood,
-    empty_frames, priority_flood, unknown_flood, tiny_windows, unfinished_requests, too_much_data,
+    empty_frames, priority_flood, unknown_flood, window_flood, tiny_windows, unfinished_requests,
+    too_much_data,
 ]  # fmt: skip
 
 
@@ -486,7 +503,9 @@ async def attack_all(port, process):
     for each in ENDING:
         before = await quiet_state(port)
         start = time.monotonic()
-        count, has_ended, code, writer = await attack(port, each())
+        attacking = asyncio.create_task(attack(port, each()))
+        slowest = await slowest_answer(port, attacking)
+        count, has_ended, code, writer = await attacking
         seconds = time.monotonic() - start
         answer = await asyncio.wait_for(state(port), 10)
         writer.transport.abort()
@@ -494,37 +513,28 @@ async def attack_all(port, process):
         name = each.__name__.replace("_", " ")
         print(
             f"{name}: {'ended' if has_ended else 'NOT ENDED'} with {code} after {count} pieces and {seconds:.1f} s, "
+            f"others waited {slowest:.2f} s at most, "
             f"{(answer['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; {resident_memory(process)} MB resident",
             flush=True,
         )
         if not has_ended:
             failures.append(name)
         check_quiet(before, after)
-    await attack_with_windows(port, process)
     await attack_without_reading(port, process)
     await attack_with_silence(port, process)
     if failures:
         sys.exit("The server did not end: " + ", ".join(failures))
 
 
-async def attack_with_windows(port, process):
-    before = await quiet_state(port)
-    running = asyncio.create_task(attack(port, window_flood(), seconds=5))
-    waits = []
-    while not running.done():
+async def slowest_answer(port, attacking):
+    """Another client asks for something small, again and again, as long as the attack goes on."""
+    slowest = 0
+    while not attacking.done():
         start = time.monotonic()
-        during = await asyncio.wait_for(state(port), 10)
-        waits.append(time.monotonic() - start)
-        await asyncio.sleep(0.1)
-    count, *_, writer = await running
-    writer.transport.abort()
-    print(
-        f"window flood: {count} frames in 5 s, {len(waits)} other connections served meanwhile, the slowest in "
-        f"{max(waits):.2f} s, {(during['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; "
-        f"{resident_memory(process)} MB resident",
-        flush=True,
-    )
-    check_quiet(before, await quiet_state(port, before))
+        await asyncio.wait_for(state(port), 20)
+        slowest = max(slowest, time.monotonic() - start)
+        await asyncio.sleep(0.05)
+    return slowest
 
 
 async def attack_without_reading(port, process):

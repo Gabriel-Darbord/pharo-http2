@@ -67,12 +67,10 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | Headers that never end ([CVE-2024-27316](https://nvd.nist.gov/vuln/detail/CVE-2024-27316)) | `maximumContinuations`, and the size of a block |
 | A few bytes that stand for many headers ([CVE-2016-6581](https://nvd.nist.gov/vuln/detail/CVE-2016-6581)) | `maximumHeaderListSize`, counted while the block is read |
 | Tiny windows ([CVE-2019-9511](https://nvd.nist.gov/vuln/detail/CVE-2019-9511)) | `smallFrames` |
+| WINDOW_UPDATE frames without an end | `nuisances`, after ten of them for each stream and each DATA frame that was sent |
 | Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances` |
 | Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `transferSeconds` and `stallSeconds` |
 | Silence, or one byte now and then | the times above |
-
-WINDOW_UPDATE frames can come without end. Each costs the server no more than it costs the
-client, and the other clients are served meanwhile.
 
 `checks/run.sh hostile` runs these attacks against the server, see [Checks](checks.md).
 

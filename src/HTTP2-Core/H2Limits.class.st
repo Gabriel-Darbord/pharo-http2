@@ -15,7 +15,7 @@ What the other side can fill:
 - sendBufferSize: the bytes of a body that wait to be sent, for each stream. Who writes more waits.
 
 What it can do now and then, but not all the time:
-- nuisances: frames that cost us more than the other side, such as a stream that is opened and reset at once, an empty DATA frame, a PING. So many can come at once, and nuisancesPerSecond more in each second;
+- nuisances: frames that cost us more than the other side, such as a stream that is opened and reset at once, an empty DATA frame, a PING, or a WINDOW_UPDATE when nothing was sent. So many can come at once, and nuisancesPerSecond more in each second;
 - smallFrames: how often a tiny window can make us cut a body into a tiny frame, with smallFramesPerSecond.
 
 How long it can take:

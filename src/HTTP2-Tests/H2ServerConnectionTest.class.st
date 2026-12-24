@@ -854,6 +854,37 @@ H2ServerConnectionTest >> testWindowTooLarge [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testWindowUpdatesForWhatWasSent [
+	"Who reads what we send can open the windows again as often as needed."
+
+	limits
+		nuisances: 5;
+		nuisancesPerSecond: 0.
+	self serve: [ :stream |
+			stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+			stream write: (ByteArray new: 100).
+			stream finishSending ].
+	peer sendSettings: { (H2Settings initialWindowSize -> 0) }.
+	self ask: 1.
+	100 timesRepeat: [
+			peer send: (H2WindowUpdateFrame streamId: 0 increment: 1).
+			peer send: (H2WindowUpdateFrame streamId: 1 increment: 1).
+			self assert: (peer next: H2DataFrame) payloadSize equals: 1 ].
+	self deny: connection isEnding
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testWindowUpdatesWithoutEnd [
+
+	limits
+		nuisances: 20;
+		nuisancesPerSecond: 0.
+	self serveHello.
+	20 + H2Connection windowUpdatesPerFrame timesRepeat: [ peer send: (H2WindowUpdateFrame streamId: 0 increment: 1) ].
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testWrongBlock [
 
 	self serveHello.

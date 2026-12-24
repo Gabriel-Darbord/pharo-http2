@@ -50,6 +50,7 @@ stop() {
 	if [ $status -eq 0 ]; then
 		rm -rf "$work"
 	else
+		show_logs >&2
 		echo "Failed. The logs are in $work" >&2
 	fi
 	exit $status
@@ -57,6 +58,16 @@ stop() {
 trap stop EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# What the servers of the check have said. In CI nobody can look into the directory.
+show_logs() {
+	local log
+	for log in pharo python hostile; do
+		[ -s "$work/$log.log" ] || continue
+		echo "--- $log.log"
+		tail -40 "$work/$log.log"
+	done
+}
 
 # Asks a process to stop, and makes it after two seconds.
 end() {
@@ -132,7 +143,6 @@ serve() {
 # A server that has ended on its own is a failure too.
 serves_still() {
 	kill -0 "$server_pid" 2>/dev/null || {
-		tail -40 "$work/pharo.log" >&2
 		echo "The server has ended on its own" >&2
 		return 1
 	}

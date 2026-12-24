@@ -55,7 +55,8 @@ Class {
 		'isFirstFrame',
 		'isAcknowledged',
 		'number',
-		'isPeerLeaving'
+		'isPeerLeaving',
+		'windowUpdatesLeft'
 	],
 	#classInstVars : [
 		'lastNumber'
@@ -102,6 +103,19 @@ H2Connection class >> recentFramesCount [
 H2Connection class >> sideName [
 
 	^ self subclassResponsibility
+]
+
+{ #category : 'accessing' }
+H2Connection class >> windowUpdatesPerFrame [
+	"So many WINDOW_UPDATE frames can come for each DATA frame that I send, and for each stream. A side that reads what it gets needs one or two."
+
+	^ 10
+]
+
+{ #category : 'windows' }
+H2Connection >> allowWindowUpdates [
+
+	windowUpdatesLeft := windowUpdatesLeft + self class windowUpdatesPerFrame
 ]
 
 { #category : 'ending' }
@@ -199,6 +213,14 @@ H2Connection >> checkTimes [
 H2Connection >> countNuisance [
 
 	nuisances spend ifFalse: [ H2ConnectionError enhanceYourCalm: 'Too many frames that lead to nothing' ]
+]
+
+{ #category : 'windows' }
+H2Connection >> countWindowUpdate [
+	"They are cheap, but without an end they would hold the processor and nothing would be sent any more."
+
+	windowUpdatesLeft = 0 ifTrue: [ ^ self countNuisance ].
+	windowUpdatesLeft := windowUpdatesLeft - 1
 ]
 
 { #category : 'frames' }
@@ -388,6 +410,7 @@ H2Connection >> initializeState [
 
 	work := Semaphore new.
 	writerDone := Semaphore new.
+	windowUpdatesLeft := self class windowUpdatesPerFrame.
 	isFirstFrame := true.
 	isWriterIdle := isEstablished := isAcknowledged := isDraining := isPeerLeaving := isEnding := isOver := false
 ]
@@ -549,6 +572,7 @@ H2Connection >> noteRefusedType: typeCode flags: flags streamId: streamId size: 
 H2Connection >> open: aStream as: anInteger [
 	"The lock is held."
 
+	self allowWindowUpdates.
 	aStream openAs: anInteger.
 	streams at: anInteger put: aStream
 ]
@@ -732,6 +756,7 @@ H2Connection >> receiveWindow [
 { #category : 'frames' }
 H2Connection >> receiveWindowUpdate: aFrame [
 
+	self countWindowUpdate.
 	aFrame streamId = 0 ifFalse: [ ^ (self streamAt: aFrame streamId) ifNotNil: [ :stream | stream receiveWindowUpdate: aFrame ] ].
 	aFrame increment = 0 ifTrue: [ H2ConnectionError protocolError: 'WINDOW_UPDATE without an increment' ].
 	sendWindow + aFrame increment > H2Settings largestWindowSize ifTrue: [
@@ -965,6 +990,7 @@ H2Connection >> writeControlFrames [
 { #category : 'writing' }
 H2Connection >> writeData: aByteArray of: aStream endStream: aBoolean [
 
+	self allowWindowUpdates.
 	sendWindow := sendWindow - aByteArray size.
 	self writeFrame: (H2DataFrame streamId: aStream id bytes: aByteArray endStream: aBoolean)
 ]

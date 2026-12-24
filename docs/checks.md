@@ -51,8 +51,7 @@ out or added. One of ten does that to the bytes of TLS. After all of them, the s
 still answer, and hold no connection, no stream and no process of them.
 
 Then come the attacks in the table of [Limits](limits.md). Each must end with the end of its
-connection, except the flood of WINDOW_UPDATE frames, during which other clients must be
-served.
+connection, and another client must be served meanwhile.
 
 The other direction has a server that gives the client broken answers. Each request must end
 with an answer or an `H2Error`.
