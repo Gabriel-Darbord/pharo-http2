@@ -1,0 +1,474 @@
+"
+I test H2Server over sockets of this machine, on a port that the system chooses.
+"
+Class {
+	#name : 'H2ServerTest',
+	#superclass : 'TestCase',
+	#instVars : [
+		'server',
+		'client',
+		'peers'
+	],
+	#category : 'HTTP2-Tests-Server',
+	#package : 'HTTP2-Tests',
+	#tag : 'Server'
+}
+
+{ #category : 'helpers' }
+H2ServerTest >> headersFor: aPath [
+
+	^ {
+		  (':method' -> 'GET').
+		  (':scheme' -> 'http').
+		  (':authority' -> 'localhost').
+		  (':path' -> aPath) }
+]
+
+{ #category : 'helpers' }
+H2ServerTest >> newPeer [
+	"A client whose frames the test writes. Its handshake is over."
+
+	| peer |
+	peer := H2RawPeer on: (H2SocketTransport connectTo: 'localhost' port: server port within: 5).
+	peers add: peer.
+	peer
+		sendClientPreface;
+		sendSettings: #(  ).
+	[ (peer next: H2SettingsFrame) isAcknowledgment ] whileFalse.
+	^ peer
+]
+
+{ #category : 'running' }
+H2ServerTest >> setUp [
+
+	super setUp.
+	peers := OrderedCollection new.
+	server := H2Server on: 0.
+	server
+		loggingOff;
+		bindingAddress: NetNameResolver loopBackAddress;
+		onRequest: [ :request | ZnResponse ok: (ZnEntity text: request uri pathPrintString) ].
+	self startServer
+]
+
+{ #category : 'running' }
+H2ServerTest >> startServer [
+
+	server start.
+	self waitUntil: [ server isRunning ].
+	client := H2Client to: server localUrl
+]
+
+{ #category : 'running' }
+H2ServerTest >> tearDown [
+	"The client ends first: two sides that end at the same moment wait for each other for a second."
+
+	client closeNow.
+	client connection ifNotNil: [ :connection | connection waitUntilOver: 3000 ].
+	peers do: [ :each | each close ].
+	server stopNow.
+	super tearDown
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testAnswerThatBreaksARule [
+
+	server onRequest: [ :request |
+			ZnResponse new
+				statusLine: (ZnStatusLine code: request uri lastPathSegment asInteger);
+				headers: (ZnHeaders new
+						 at: 'X-One' put: ('a{1}b' format: { String cr });
+						 yourself);
+				yourself ].
+	self assert: (client get: '/200') code equals: 500.
+	self assert: (client get: '/101') code equals: 500
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testAuthenticator [
+
+	| request |
+	server authenticator: (ZnBasicAuthenticator username: 'foo' password: 'secret').
+	self assert: (client get: '/') code equals: 401.
+	request := client request: #GET path: '/'.
+	request setBasicAuthenticationUsername: 'foo' password: 'secret'.
+	self assert: (client execute: request) isSuccess
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testConnect [
+
+	| peer |
+	peer := self newPeer.
+	peer
+		sendHeaders: {
+				(':method' -> 'CONNECT').
+				(':authority' -> 'example.com:443') }
+		on: 1
+		endStream: false.
+	self assert: peer nextHeaders first equals: ':status' -> '501'
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testCurrentServerAndAddress [
+
+	server onRequest: [ :request |
+			ZnResponse ok: (ZnEntity text: ('{1} {2}' format: {
+							  ZnCurrentServer value port.
+							  (request headers at: ZnConstants remoteAddressHeader) })) ].
+	self assert: (client get: '/') contents equals: ('{1} 127.0.0.1' format: { server port })
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testGet [
+
+	self assert: (client get: '/one') contents equals: '/one'.
+	self assert: server connections size equals: 1
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testHandlerFails [
+
+	server onRequest: [ :request | 1 / 0 ].
+	self assert: (client get: '/') code equals: 500
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testHandlerFailsWhileItWrites [
+
+	server onRequest: [ :request |
+			ZnResponse ok: (H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out |
+						 out
+							 nextPutAll: #[ 1 2 3 ];
+							 flush.
+						 1 / 0 ]) ].
+	self should: [ client post: '/' contents: 'x' ] raise: H2StreamEnded.
+	self assert: client isConnected
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testHead [
+
+	| response |
+	response := client head: '/one'.
+	self assert: response isSuccess.
+	self assert: response contentLength equals: 4.
+	self assert: (client get: '/two') contents equals: '/two'
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testLargeEntity [
+
+	server maximumEntitySize: 1000.
+	self assert: (client post: '/' contents: (ByteArray new: 1000)) isSuccess.
+	self assert: (client post: '/' contents: (ByteArray new: 1001)) code equals: 413
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testManyClients [
+
+	| results done expected |
+	results := Array new: 10.
+	done := Semaphore new.
+	server onRequest: [ :request | ZnResponse ok: (ZnEntity text: request contents) ].
+	1 to: 10 do: [ :index |
+			[
+				| one |
+				one := H2Client to: server localUrl.
+				results
+					at: index
+					put: ((1 to: 20) collect: [ :each | (one post: '/' contents: (index * 100 + each) asString) contents asInteger ]).
+				one closeNow.
+				done signal ] fork ].
+	10 timesRepeat: [ self deny: (done waitTimeoutSeconds: 8) ].
+	expected := (1 to: 10) collect: [ :index | (1 to: 20) collect: [ :each | index * 100 + each ] ].
+	self assert: results equals: expected
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testMaximumConnections [
+
+	| other |
+	server limits maximumConnections: 1.
+	client get: '/'.
+	other := H2Client to: server localUrl.
+	self should: [ other get: '/' ] raise: H2Error.
+	self assert: (client get: '/') isSuccess
+]
+
+{ #category : 'tests - end' }
+H2ServerTest >> testNoProcessIsLeft [
+
+	| count |
+	count := [ Process allSubInstances count: [ :each | (each name beginsWith: 'HTTP/2') and: [ each isTerminated not ] ] ].
+	client get: '/'.
+	self assert: count value >= 4.
+	client close.
+	server stop.
+	self waitUntil: [ count value = 0 ]
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testNotModified [
+
+	server onRequest: [ :request |
+			ZnResponse new
+				statusLine: ZnStatusLine notModified;
+				entity: (ZnEntity text: 'nobody may read this');
+				yourself ].
+	self assert: (client get: '/') code equals: 304.
+	self assert: client isConnected
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testRespond [
+	"ZnRespond ends a handler early."
+
+	server onRequest: [ :request | ZnRespond signalWith: (ZnResponse redirect: '/other') ].
+	self assert: (client get: '/') code equals: 302
+]
+
+{ #category : 'tests - end' }
+H2ServerTest >> testRestart [
+
+	client get: '/one'.
+	server stop.
+	self deny: server isRunning.
+	self assertEmpty: server connections.
+	server start.
+	self waitUntil: [ server isRunning ].
+	self assert: (client get: '/two') contents equals: '/two'
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomForBodies [
+	"The second body does not fit beside the first, and its request can be sent again later."
+
+	| peer |
+	server limits maximumBodyBytes: 1000.
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '600') } on: 1 endStream: false.
+	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '600') } on: 3 endStream: false.
+	self assert: (peer next: H2ResetFrame) code equals: H2ErrorCode refusedStream.
+	peer sendData: (ByteArray new: 600) on: 1 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '200'.
+	peer sendHeaders: (self headersFor: '/') , { ('content-length' -> '600') } on: 5 endStream: false.
+	peer sendData: (ByteArray new: 600) on: 5 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '200'
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testRoomForBodiesOfUnknownLength [
+
+	| request |
+	server limits
+		streamWindow: 100000;
+		maximumBodyBytes: 250000.
+	request := client request: #POST path: '/'.
+	request entity:
+		(H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out | out nextPutAll: (ByteArray new: 190000) ]).
+	self assert: (client execute: request) isSuccess.
+	request := client request: #POST path: '/'.
+	request entity:
+		(H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out | out nextPutAll: (ByteArray new: 290000) ]).
+	self assert: (client execute: request) code equals: 503.
+	self waitUntil: [ server connections first runningCount = 0 ].
+	self assert: (client get: '/') isSuccess
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testSession [
+
+	| request cookie |
+	server onRequest: [ :each |
+			| session |
+			session := each session.
+			session attributeAt: #count put: (session attributeAt: #count ifAbsent: [ 0 ]) + 1.
+			ZnResponse ok: (ZnEntity text: (session attributeAt: #count) asString) ].
+	cookie := ((client get: '/') headers at: 'Set-Cookie') copyUpTo: $;.
+	request := client request: #GET path: '/'.
+	request headers at: 'Cookie' put: cookie.
+	self assert: (client execute: request) contents equals: '2'
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testSlowHandlerHoldsNobody [
+
+	| go slow |
+	go := Semaphore new.
+	server onRequest: [ :request |
+			request uri lastPathSegment = 'slow' ifTrue: [ go wait ].
+			ZnResponse ok: (ZnEntity text: request uri pathPrintString) ].
+	slow := client getAsync: '/slow'.
+	self assert: (client get: '/fast') contents equals: '/fast'.
+	go signal.
+	self assert: slow value contents equals: '/slow'.
+	self assert: server connections size equals: 1
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testSlowReaderFillsNoMemory [
+	"The handler has 100 MB to write, and the client opens no window."
+
+	| peer written |
+	written := 0.
+	server onRequest: [ :request |
+			ZnResponse ok: (H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out |
+						 | bytes |
+						 bytes := ByteArray new: 10000.
+						 10000 timesRepeat: [
+								 out nextPutAll: bytes.
+								 written := written + 10000 ] ]) ].
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') on: 1 endStream: true.
+	self waitUntil: [ written > 65535 ].
+	(Delay forMilliseconds: 100) wait.
+	self assert: written <= (65535 + server limits sendBufferSize + 10000)
+]
+
+{ #category : 'tests - end' }
+H2ServerTest >> testStopLetsRequestsFinish [
+
+	| go running exchange stopped |
+	go := Semaphore new.
+	running := Semaphore new.
+	server onRequest: [ :request |
+			running signal.
+			go wait.
+			ZnResponse ok: (ZnEntity text: 'done') ].
+	exchange := client getAsync: '/'.
+	running wait.
+	stopped := false.
+	[
+		server stop.
+		stopped := true ] fork.
+	(Delay forMilliseconds: 100) wait.
+	self deny: stopped.
+	self should: [ (H2Client to: server localUrl) get: '/' ] raise: H2TransportError.
+	go signal.
+	self assert: exchange value contents equals: 'done'.
+	self waitUntil: [ stopped ]
+]
+
+{ #category : 'tests - end' }
+H2ServerTest >> testStopWithinLimit [
+	"A handler that does not end cannot hold the server."
+
+	| go exchange |
+	go := Semaphore new.
+	server limits stopSeconds: 0.1.
+	server onRequest: [ :request |
+			go wait.
+			ZnResponse ok: (ZnEntity text: 'done') ].
+	exchange := client postAsync: '/' contents: 'x'.
+	(Delay forMilliseconds: 50) wait.
+	self assert: [ server stop ] timeToRun < 1 second.
+	self should: [ exchange value ] raise: H2StreamEnded.
+	go signal
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testStreamedBodies [
+	"The handler answers while the body still comes."
+
+	| exchange next in |
+	next := AtomicSharedQueue new.
+	server
+		streamsBodies: true;
+		onRequest: [ :request |
+				ZnResponse ok: (H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out |
+									 | source |
+									 source := request entity stream.
+									 [ source atEnd ] whileFalse: [
+												 out
+													 nextPut: 255 - source next;
+													 flush ] ]) ].
+	exchange := client executeAsync: ((client request: #POST path: '/')
+			             entity: (H2WritingEntity type: ZnMimeType applicationOctetStream writing: [ :out |
+							              3 timesRepeat: [
+										              next waitForNewItems.
+										              out
+											              nextPut: next next;
+											              flush ] ]);
+			             yourself).
+	in := exchange response entity stream.
+	#( 1 2 3 ) do: [ :each |
+			next nextPut: each.
+			self assert: in next equals: 255 - each ].
+	self assert: in atEnd
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testTrailers [
+
+	| exchange |
+	server onRequest: [ :request |
+			| sum |
+			sum := H2CurrentStream value trailers asZnHeaders at: 'X-Sum'.
+			H2CurrentStream value trailersToSend: [ { ('X-Sum' -> sum) } ].
+			ZnResponse ok: (ZnEntity text: request contents) ].
+	exchange := client exchangeFor: (client request: #POST path: '/' contents: 'abc').
+	exchange
+		trailers: [ { ('X-Sum' -> 6) } ];
+		start.
+	self assert: exchange value contents equals: 'abc'.
+	self assert: (exchange trailers at: 'X-Sum') equals: '6'
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testUnknownMethod [
+
+	| peer |
+	peer := self newPeer.
+	peer sendHeaders: { (':method' -> 'BREW') } , (self headersFor: '/') allButFirst on: 1 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '501'
+]
+
+{ #category : 'tests - errors' }
+H2ServerTest >> testWrongGzip [
+
+	| peer |
+	peer := self newPeer.
+	peer
+		sendHeaders: (self headersFor: '/') , {
+				('content-encoding' -> 'gzip').
+				('content-type' -> 'text/plain') }
+		on: 1
+		endStream: false.
+	peer sendData: #[ 31 139 8 0 9 9 9 9 9 9 9 9 9 9 9 9 ] on: 1 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '400'
+]
+
+{ #category : 'tests - Zinc' }
+H2ServerTest >> testZincDelegate [
+	"The delegate of ZnServer answers the same over both protocols."
+
+	| zinc |
+	server delegate: ZnDefaultServerDelegate new.
+	zinc := (ZnServer on: 0)
+		        loggingOff;
+		        bindingAddress: NetNameResolver loopBackAddress;
+		        start;
+		        yourself.
+	[
+		self waitUntil: [ zinc isRunning ].
+		#( '/welcome' '/bytes/100' '/unicode' '/favicon.ico' '/form-test-1?input-field=1' '/nothing-here' ) do: [ :each |
+				| one other |
+				one := client get: each.
+				other := ZnClient new
+					         get: zinc localUrl asString , each allButFirst;
+					         response.
+				self assert: one code equals: other code.
+				self assert: one contentType equals: other contentType.
+				self assert: one contentLength equals: other contentLength.
+				self assert: one contents equals: other contents ] ] ensure: [ zinc stop ]
+]
+
+{ #category : 'helpers' }
+H2ServerTest >> waitUntil: aBlock [
+
+	| start |
+	start := Time millisecondClockValue.
+	[ aBlock value or: [ (Time millisecondsSince: start) > 5000 ] ] whileFalse: [ (Delay forMilliseconds: 10) wait ].
+	self assert: aBlock value
+]

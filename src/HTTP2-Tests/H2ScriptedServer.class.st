@@ -8,7 +8,6 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'handler',
-		'hasRoom',
 		'ended'
 	],
 	#category : 'HTTP2-Tests-Peers',
@@ -57,22 +56,27 @@ H2ScriptedServer >> handlerPriority [
 	^ Processor userInterruptPriority
 ]
 
-{ #category : 'accessing' }
-H2ScriptedServer >> hasRoom: aBoolean [
-
-	hasRoom := aBoolean
-]
-
-{ #category : 'connections' }
-H2ScriptedServer >> hasRoomForBodies [
-
-	^ hasRoom
-]
-
 { #category : 'initialization' }
 H2ScriptedServer >> initialize [
 
 	super initialize.
-	hasRoom := true.
 	ended := OrderedCollection new
+]
+
+{ #category : 'connections' }
+H2ScriptedServer >> releaseRoomOf: aStream [
+
+	
+]
+
+{ #category : 'connections' }
+H2ScriptedServer >> reserveMoreRoomFor: aStream [
+
+	
+]
+
+{ #category : 'connections' }
+H2ScriptedServer >> reserveRoomFor: aStream [
+
+	^ true
 ]

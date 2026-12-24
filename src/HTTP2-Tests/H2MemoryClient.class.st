@@ -22,7 +22,7 @@ H2MemoryClient >> connector: aBlock [
 	connector := aBlock
 ]
 
-{ #category : 'private' }
+{ #category : 'connecting' }
 H2MemoryClient >> openTransport [
 
 	| ends |

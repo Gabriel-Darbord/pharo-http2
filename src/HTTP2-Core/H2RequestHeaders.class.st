@@ -23,9 +23,10 @@ H2RequestHeaders class >> pseudoHeaderNames [
 
 { #category : 'converting' }
 H2RequestHeaders >> asZnRequest [
-	"Without its body. Signals an error of Zinc when Zinc does not know the method, or cannot read the path."
+	"Without its body. Signals an error of Zinc when Zinc does not know the method, or cannot read the path. CONNECT asks for a tunnel and has no path."
 
 	| headers |
+	self isConnect ifTrue: [ ^ (ZnUnknownHttpMethod method: self method) signal ].
 	headers := self asZnHeaders.
 	headers at: 'Host' put: self authority.
 	^ ZnRequest new

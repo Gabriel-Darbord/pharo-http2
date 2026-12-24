@@ -105,11 +105,12 @@ H2MessageWriter >> fieldsDo: aBlock [
 
 { #category : 'private' }
 H2MessageWriter >> hasWrongLength [
-	"Zinc writes nil when it does not know the length, and the length before the compression."
+	"Zinc writes nil or an old length when the entity does not know its own, and the length before the compression."
 
 	| length |
 	length := message headers singleAt: 'Content-Length' ifAbsent: [ ^ false ].
-	^ (length asString allSatisfy: #isDigit) not or: [ message hasEntity and: [ self entityWriter isGzipped ] ]
+	^ (length asString allSatisfy: #isDigit) not or: [
+		  message hasEntity and: [ message entity contentLength isNil or: [ self entityWriter isGzipped ] ] ]
 ]
 
 { #category : 'private' }

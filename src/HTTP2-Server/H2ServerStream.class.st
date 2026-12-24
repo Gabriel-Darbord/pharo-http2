@@ -16,7 +16,9 @@ Class {
 	#superclass : 'H2Stream',
 	#instVars : [
 		'request',
-		'isContinueExpected'
+		'isContinueExpected',
+		'reservedSize',
+		'isAnswered'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -37,11 +39,27 @@ H2ServerStream >> endLocal [
 		connection reset: self because: (H2StreamEnded code: H2ErrorCode noError text: 'The answer is already complete') ]
 ]
 
+{ #category : 'sending' }
+H2ServerStream >> endUnfinished [
+	"My handler is over. Without a whole answer, the client learns at once that no more comes."
+
+	isSendingDone ifTrue: [ ^ self ].
+	self resetWith: (H2StreamEnded code: H2ErrorCode internalError text: 'The handler has not finished its answer')
+]
+
 { #category : 'initialization' }
 H2ServerStream >> initialize [
 
 	super initialize.
-	isContinueExpected := false
+	isContinueExpected := isAnswered := false.
+	reservedSize := 0
+]
+
+{ #category : 'testing' }
+H2ServerStream >> isAnswered [
+	"Whether the headers of the answer are on their way."
+
+	^ isAnswered
 ]
 
 { #category : 'frames' }
@@ -54,8 +72,11 @@ H2ServerStream >> openAs: anInteger [
 { #category : 'receiving' }
 H2ServerStream >> readInto: aByteArray startingAt: anInteger count: count [
 
+	| read |
 	self sendContinue.
-	^ super readInto: aByteArray startingAt: anInteger count: count
+	read := super readInto: aByteArray startingAt: anInteger count: count.
+	self readSize > reservedSize ifTrue: [ connection reserveMoreRoomFor: self ].
+	^ read
 ]
 
 { #category : 'frames' }
@@ -76,18 +97,32 @@ H2ServerStream >> request [
 	^ request
 ]
 
+{ #category : 'accessing' }
+H2ServerStream >> reservedSize [
+	"How many bytes of the server's budget are mine."
+
+	^ reservedSize
+]
+
+{ #category : 'accessing' }
+H2ServerStream >> reservedSize: anInteger [
+
+	reservedSize := anInteger
+]
+
 { #category : 'sending' }
 H2ServerStream >> sendContinue [
 	"The client can also have sent the body without waiting."
 
 	isContinueExpected ifFalse: [ ^ self ].
 	isContinueExpected := false.
-	receivedSize = 0 ifTrue: [ self sendHeaders: { (HPACKHeader name: ':status' value: '100') } endStream: false ]
+	receivedSize = 0 ifTrue: [ super sendHeaders: { (HPACKHeader name: ':status' value: '100') } endStream: false ]
 ]
 
 { #category : 'sending' }
 H2ServerStream >> sendHeaders: headers endStream: aBoolean [
 
 	isContinueExpected := false.
+	isAnswered := true.
 	super sendHeaders: headers endStream: aBoolean
 ]

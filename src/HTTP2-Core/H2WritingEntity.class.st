@@ -21,7 +21,7 @@ Class {
 	#tag : 'Zinc'
 }
 
-{ #category : 'accessing' }
+{ #category : 'testing' }
 H2WritingEntity class >> designatedMimeType [
 	"Any."
 
@@ -62,7 +62,7 @@ H2WritingEntity >> isEmpty [
 	^ false
 ]
 
-{ #category : 'reading' }
+{ #category : 'initialization' }
 H2WritingEntity >> readFrom: aStream [
 
 	self shouldNotImplement

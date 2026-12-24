@@ -160,6 +160,12 @@ H2SocketTransport >> signalClosed [
 	H2TransportError signal: 'The other side has closed the connection'
 ]
 
+{ #category : 'accessing' }
+H2SocketTransport >> socket [
+
+	^ socket
+]
+
 { #category : 'receiving' }
 H2SocketTransport >> waitForInput: milliseconds [
 

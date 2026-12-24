@@ -54,7 +54,8 @@ Class {
 		'checkedAt',
 		'isFirstFrame',
 		'isAcknowledged',
-		'number'
+		'number',
+		'isPeerLeaving'
 	],
 	#classInstVars : [
 		'lastNumber'
@@ -313,10 +314,13 @@ H2Connection >> fillBufferOrEnd [
 
 { #category : 'running' }
 H2Connection >> finish [
-	"The last frames get a short time to go out."
+	"The last frames get a short time to go out. When the other side has said that it leaves, it needs no reason from me, and two that wait for each other's end would only lose time."
 
 	writerDone waitTimeoutMilliseconds: 2000.
-	[ transport close ] ensure: [
+	[
+		isPeerLeaving
+			ifTrue: [ transport destroy ]
+			ifFalse: [ transport close ] ] ensure: [
 			lock critical: [
 					isEnding ifFalse: [ self endStreamsBecause: (H2StreamEnded code: H2ErrorCode cancel text: 'The connection was closed') ].
 					isEnding := isOver := true.
@@ -341,16 +345,9 @@ H2Connection >> giveConnectionCredit [
 
 	| credit |
 	credit := limits connectionWindow - receiveWindow.
-	(credit * 2 >= limits connectionWindow and: [ self hasRoom ]) ifFalse: [ ^ self ].
+	credit * 2 >= limits connectionWindow ifFalse: [ ^ self ].
 	receiveWindow := receiveWindow + credit.
 	self send: (H2WindowUpdateFrame streamId: 0 increment: credit)
-]
-
-{ #category : 'windows' }
-H2Connection >> hasRoom [
-	"Whether the image can take more bodies."
-
-	^ true
 ]
 
 { #category : 'windows' }
@@ -390,7 +387,7 @@ H2Connection >> initializeState [
 	work := Semaphore new.
 	writerDone := Semaphore new.
 	isFirstFrame := true.
-	isWriterIdle := isEstablished := isAcknowledged := isDraining := isEnding := isOver := false
+	isWriterIdle := isEstablished := isAcknowledged := isDraining := isPeerLeaving := isEnding := isOver := false
 ]
 
 { #category : 'initialization' }
@@ -604,7 +601,7 @@ H2Connection >> receiveData: aFrame [
 H2Connection >> receiveGoAway: aFrame [
 	"The other side opens no more streams, and accepts none."
 
-	isDraining := true.
+	isDraining := isPeerLeaving := true.
 	self endIfDrained
 ]
 

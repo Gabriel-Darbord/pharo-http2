@@ -65,13 +65,9 @@ H2ServerConnection >> endIfDrained [
 { #category : 'streams' }
 H2ServerConnection >> handle: aStream [
 
-	[ server handleStream: aStream ] ensure: [ lock critical: [ runningCount := runningCount - 1 ] ]
-]
-
-{ #category : 'windows' }
-H2ServerConnection >> hasRoom [
-
-	^ server hasRoomForBodies
+	[ server handleStream: aStream ] ensure: [
+			server releaseRoomOf: aStream.
+			lock critical: [ runningCount := runningCount - 1 ] ]
 ]
 
 { #category : 'initialization' }
@@ -143,6 +139,12 @@ H2ServerConnection >> refuseNewStreams [
 	self endIfDrained
 ]
 
+{ #category : 'streams' }
+H2ServerConnection >> reserveMoreRoomFor: aStream [
+
+	server reserveMoreRoomFor: aStream
+]
+
 { #category : 'accessing' }
 H2ServerConnection >> runningCount [
 
@@ -159,6 +161,8 @@ H2ServerConnection >> server: anObject [
 H2ServerConnection >> startHandlerOf: aStream [
 	"The lock is held."
 
+	(server reserveRoomFor: aStream) ifFalse: [
+		H2StreamError signalCode: H2ErrorCode refusedStream text: 'The requests hold too many bytes' streamId: aStream id ].
 	runningCount := runningCount + 1.
 	self fork: [ self handle: aStream ] at: server handlerPriority named: 'request'
 ]

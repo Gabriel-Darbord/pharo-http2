@@ -148,6 +148,12 @@ H2HeaderList >> isBlank: aCharacter [
 	^ #( 32 9 ) includes: aCharacter asInteger
 ]
 
+{ #category : 'testing' }
+H2HeaderList >> isCompressed [
+
+	^ (self at: 'content-encoding' ifAbsent: [ 'identity' ]) asLowercase ~= 'identity'
+]
+
 { #category : 'checking' }
 H2HeaderList >> isName: aString [
 	"Visible ASCII without uppercase letters and without a colon (RFC 9113, 8.2.1)."
