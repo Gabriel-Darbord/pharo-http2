@@ -10,7 +10,8 @@ All that changes in me changes while the lock of the connection is held, and not
 - isSendingDone: this side has said all, but some of it can still wait in my queue;
 - isLocalEnded and isRemoteEnded: the last frame of a side has gone, or has come;
 - failure: why I ended before my messages were complete, an H2StreamEnded;
-- timeout: how many milliseconds the other side can do nothing while I wait for it;
+- sent and received: since when the other side takes too little of what I send, or sends too little;
+- timeout: how many milliseconds that can last while I wait for it;
 - timeLimit: how many milliseconds all of me can take, or nil.
 "
 Class {
@@ -35,13 +36,14 @@ Class {
 		'receivedSize',
 		'failure',
 		'changed',
-		'progressAt',
 		'timeout',
 		'isOpened',
 		'isReading',
 		'startedAt',
 		'timeLimit',
-		'trailersBlock'
+		'trailersBlock',
+		'sent',
+		'received'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -94,13 +96,20 @@ H2Stream >> checkTimes [
 	timeout ifNil: [ ^ self ].
 	since := self waitingSince ifNil: [ ^ self ].
 	(Time millisecondsSince: since) > timeout ifTrue: [
-		self endForTime: ('The other side has done nothing for {1} ms' format: { timeout }) ]
+		self endForTime: ('The other side has done nothing, or too little, for {1} ms' format: { timeout }) ]
 ]
 
 { #category : 'accessing' }
 H2Stream >> connection [
 
 	^ connection
+]
+
+{ #category : 'private' }
+H2Stream >> countReceived: anInteger [
+	"Something came for me, so many bytes of a body or a part of the headers."
+
+	received add: anInteger
 ]
 
 { #category : 'frames' }
@@ -121,7 +130,6 @@ H2Stream >> endRemote [
 
 	(expectedSize isNotNil and: [ receivedSize ~= expectedSize ]) ifTrue: [ self signalWrongSize ].
 	isRemoteEnded := true.
-	self progress.
 	changed signalAll.
 	isLocalEnded ifTrue: [ connection streamIsOver: self ignoring: false ]
 ]
@@ -195,7 +203,6 @@ H2Stream >> growSendWindow: anInteger [
 	"SETTINGS can also make it smaller."
 
 	sendWindow := sendWindow + anInteger.
-	self progress.
 	connection streamCanWrite: self
 ]
 
@@ -228,7 +235,11 @@ H2Stream >> initializeConnection: aConnection [
 	pendingHeaders := OrderedCollection new: 1.
 	receivedSize := unreturnedCredit := 0.
 	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := false.
-	startedAt := progressAt := Time millisecondClockValue.
+	startedAt := Time millisecondClockValue.
+	received := H2Progress new.
+	sent := H2Progress new
+		        least: aConnection limits stallBytes;
+		        yourself.
 	timeout := aConnection limits stallSeconds * 1000
 ]
 
@@ -269,6 +280,13 @@ H2Stream >> isRemoteEnded [
 	^ isRemoteEnded
 ]
 
+{ #category : 'testing' }
+H2Stream >> isWaitingForMore [
+	"Nothing is left to read, and somebody reads or I have sent all of my side."
+
+	^ receiveQueue isEmpty and: [ isReading or: [ isSendingDone ] ]
+]
+
 { #category : 'receiving' }
 H2Stream >> isWithoutBody [
 	"Whether the message is complete and nothing is left to read. Does not wait."
@@ -297,7 +315,8 @@ H2Stream >> openAs: anInteger [
 	id := anInteger.
 	sendWindow := connection remoteSettings initialWindowSize.
 	receiveWindow := connection initialReceiveWindow.
-	self progress
+	received restart.
+	sent restart
 ]
 
 { #category : 'printing' }
@@ -310,12 +329,6 @@ H2Stream >> printOn: aStream [
 		space;
 		nextPutAll: self stateName;
 		nextPut: $)
-]
-
-{ #category : 'private' }
-H2Stream >> progress [
-
-	progressAt := Time millisecondClockValue
 ]
 
 { #category : 'receiving' }
@@ -348,7 +361,7 @@ H2Stream >> receiveData: aFrame [
 	bytes := aFrame bytes.
 	receivedSize := receivedSize + bytes size.
 	(expectedSize isNotNil and: [ receivedSize > expectedSize ]) ifTrue: [ self signalWrongSize ].
-	self progress.
+	self countReceived: bytes size.
 	receiveQueue nextPutAll: bytes startingAt: 1 count: bytes size.
 	aFrame isEndOfStream ifTrue: [ self endRemote ].
 	aFrame paddingSize > 0 ifTrue: [ self giveCredit: aFrame paddingSize ].
@@ -440,6 +453,13 @@ H2Stream >> signalWrongSize [
 	H2StreamError protocolError: 'The body has another size than its content-length' streamId: id
 ]
 
+{ #category : 'private' }
+H2Stream >> startReading [
+	"Somebody waits for me from now on."
+
+	received restart
+]
+
 { #category : 'accessing' }
 H2Stream >> stateName [
 	"RFC 9113, 5.1"
@@ -509,13 +529,13 @@ H2Stream >> unsentSize [
 
 { #category : 'frames' }
 H2Stream >> waitingSince [
-	"When the other side did something for the last time while I waited for it, or nil when I do not wait. A body whose window is open only waits for the network and for the other streams."
+	"When the other side did enough for the last time while I waited for it, or nil when I do not wait. A body whose window is open only waits for the network and for the other streams."
 
 	sendQueue isNotEmpty ifTrue: [
 			^ sendWindow > 0
-				  ifTrue: [ progressAt max: connection takenAt ]
-				  ifFalse: [ progressAt ] ].
-	^ (isRemoteEnded not and: [ receiveQueue isEmpty and: [ isReading or: [ isSendingDone ] ] ]) ifTrue: [ progressAt ]
+				  ifTrue: [ sent at max: connection takenAt ]
+				  ifFalse: [ sent at ] ].
+	^ (isRemoteEnded not and: [ self isWaitingForMore ]) ifTrue: [ received at max: sent at ]
 ]
 
 { #category : 'private' }
@@ -528,8 +548,8 @@ H2Stream >> when: conditionBlock send: aBlock [
 		          when: [ failure isNotNil or: conditionBlock ]
 		          do: [
 				          failure isNil and: [
+						          sendQueue isEmpty ifTrue: [ sent restart ].
 						          aBlock value.
-						          self progress.
 						          connection streamCanWrite: self.
 						          true ] ]
 		          within: nil
@@ -547,7 +567,7 @@ H2Stream >> whenReceived: conditionBlock do: aBlock [
 			          when: [
 					          isReading ifFalse: [
 							          isReading := true.
-							          self progress ].
+							          self startReading ].
 					          self hasLostBytes or: conditionBlock ]
 			          do: [
 					          self hasLostBytes
@@ -613,7 +633,7 @@ H2Stream >> writeData [
 H2Stream >> writeData: aByteArray endStream: aBoolean [
 
 	sendWindow := sendWindow - aByteArray size.
-	self progress.
+	sendQueue isEmpty ifTrue: [ sent restart ] ifFalse: [ sent add: aByteArray size ].
 	connection writeData: aByteArray of: self endStream: aBoolean.
 	aBoolean ifTrue: [ self endLocal ]
 ]

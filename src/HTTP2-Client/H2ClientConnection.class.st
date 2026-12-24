@@ -8,7 +8,8 @@ I am a connection seen by the client. Many processes can ask for a new stream at
 The server says how many streams it takes at the same time. The others wait in the order in which they were asked for, and have no number yet. Until the server has said its limit I open 100 of them: RFC 9113, 6.5.2, asks servers to take that many, and one that takes less refuses the others without doing anything.
 
 - nextId: the number of the next stream, always odd;
-- unopened: the streams that wait.
+- unopened: the streams that wait;
+- servedAt: when the server last did something for one of my streams. Those that wait count their time from there.
 "
 Class {
 	#name : 'H2ClientConnection',
@@ -18,7 +19,7 @@ Class {
 		'unopened',
 		'refused',
 		'answeredCount',
-		'placeAt'
+		'servedAt'
 	],
 	#category : 'HTTP2-Client-Requests',
 	#package : 'HTTP2-Client',
@@ -89,7 +90,7 @@ H2ClientConnection >> initialize [
 	super initialize.
 	nextId := 1.
 	answeredCount := 0.
-	placeAt := openedAt.
+	servedAt := openedAt.
 	unopened := OrderedCollection new.
 	refused := OrderedCollection new
 ]
@@ -138,6 +139,13 @@ H2ClientConnection >> noMoreStreams [
 ]
 
 { #category : 'streams' }
+H2ClientConnection >> noteService [
+	"The server has done something for one of the streams."
+
+	servedAt := Time millisecondClockValue
+]
+
+{ #category : 'streams' }
 H2ClientConnection >> openStreams [
 	"As many as the server takes. The process that reads can be in a long wait, and has to look at the times of the streams."
 
@@ -145,7 +153,7 @@ H2ClientConnection >> openStreams [
 	[ unopened isNotEmpty and: [ streams size < self maximumStreams ] ] whileTrue: [
 			| stream |
 			stream := unopened removeFirst.
-			placeAt := Time millisecondClockValue.
+			self noteService.
 			self open: stream as: nextId.
 			nextId := nextId + 2.
 			self streamCanWrite: stream ].
@@ -160,13 +168,6 @@ H2ClientConnection >> ownSettings [
 		  (H2Settings enablePush -> 0).
 		  (H2Settings initialWindowSize -> limits streamWindow).
 		  (H2Settings maximumHeaderListSize -> limits maximumHeaderListSize) }
-]
-
-{ #category : 'streams' }
-H2ClientConnection >> placeAt [
-	"When a stream got a place among the open ones for the last time, on the clock of milliseconds."
-
-	^ placeAt
 ]
 
 { #category : 'running' }
@@ -196,6 +197,13 @@ H2ClientConnection >> receiveSettings: aFrame [
 
 	super receiveSettings: aFrame.
 	self openStreams
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> servedAt [
+	"When the server last did something for any of the streams: it gave one a place, sent a part of an answer, or took a part of a request. On the clock of milliseconds."
+
+	^ servedAt max: bodies at
 ]
 
 { #category : 'ending' }

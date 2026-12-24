@@ -159,34 +159,32 @@ H2SocketTransport >> send: aByteArray count: count within: seconds [
 
 { #category : 'sending' }
 H2SocketTransport >> send: aByteArray startingAt: anInteger count: count within: seconds [
-	"The time begins again with each byte that is taken, for a slow reader is not one that has gone."
+	"The time begins again when enough was taken, for a slow reader is not one that has gone."
 
 	| start sent |
 	start := Time millisecondClockValue.
 	sent := 0.
 	[ sent < count ] whileTrue: [
-			| taken |
-			taken := self sendNow: aByteArray startingAt: anInteger + sent count: count - sent.
-			sent := sent + taken.
-			taken > 0
-				ifTrue: [ start := takenAt ]
-				ifFalse: [ self waitForRoomSince: start within: seconds ] ]
+			| size |
+			size := self sendNow: aByteArray startingAt: anInteger + sent count: count - sent.
+			sent := sent + size.
+			size > 0 ifFalse: [ self waitForRoomSince: (start max: self takenAt) within: seconds ] ]
 ]
 
 { #category : 'sending' }
 H2SocketTransport >> sendNow: aByteArray startingAt: anInteger count: count [
 	"Does not wait. Answers how many bytes were taken, 0 when there is no room."
 
-	| taken |
-	taken := self ifBroken: [ self signalClosed ] do: [
+	| size |
+	size := self ifBroken: [ self signalClosed ] do: [
 			         socket isConnected ifFalse: [ self signalClosed ].
 			         socket
 				         primSocket: socket socketHandle
 				         sendData: aByteArray
 				         startIndex: anInteger
 				         count: count ].
-	taken > 0 ifTrue: [ takenAt := Time millisecondClockValue ].
-	^ taken
+	taken add: size.
+	^ size
 ]
 
 { #category : 'sending' }
@@ -218,7 +216,7 @@ H2SocketTransport >> waitForRoom [
 H2SocketTransport >> waitForRoomSince: aTime within: seconds [
 
 	(Time millisecondsSince: aTime) > (seconds * 1000) ifTrue: [
-		H2TransportError signal: ('The network has taken nothing for {1} s, so the other side does not read' format: { seconds }) ].
+		H2TransportError signal: ('The network has taken nothing, or too little, for {1} s, so the other side does not read' format: { seconds }) ].
 	self waitForRoom
 ]
 

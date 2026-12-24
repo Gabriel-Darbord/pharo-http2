@@ -41,6 +41,13 @@ H2ClientStream >> checkDataAllowed [
 	answer ifNil: [ H2StreamError protocolError: 'A body came before its headers' streamId: id ]
 ]
 
+{ #category : 'private' }
+H2ClientStream >> countReceived: anInteger [
+
+	super countReceived: anInteger.
+	connection noteService
+]
+
 { #category : 'accessing' }
 H2ClientStream >> exchange [
 	"The H2Exchange that I carry, or nil."
@@ -82,7 +89,7 @@ H2ClientStream >> receiveHeaders: headers endStream: aBoolean [
 	| list |
 	answer ifNotNil: [ ^ self receiveTrailers: headers endStream: aBoolean ].
 	list := H2ResponseHeaders from: headers.
-	self progress.
+	self countReceived: 1.
 	list isInterim ifTrue: [ ^ self receiveInterimEndingStream: aBoolean ].
 	answer := list.
 	expectedSize := self sizeIn: list.
@@ -122,7 +129,7 @@ H2ClientStream >> stopReading [
 
 { #category : 'frames' }
 H2ClientStream >> waitingSince [
-	"Without a number I wait for a place. When the server gives none to anybody, it does nothing for me."
+	"Without a number I wait for a place. As long as the server works for the others, it can still give me one."
 
-	^ id ifNil: [ progressAt max: connection placeAt ] ifNotNil: [ super waitingSince ]
+	^ id ifNil: [ received at max: connection servedAt ] ifNotNil: [ super waitingSince ]
 ]

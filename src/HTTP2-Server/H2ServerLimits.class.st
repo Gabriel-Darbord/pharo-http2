@@ -4,6 +4,7 @@ I add to the limits of one connection those of a whole H2Server.
 - maximumConnections: a connection above this number is closed at once.
 - maximumBodyBytes: how many bytes the bodies of all requests may hold together. A request that does not fit any more is refused with REFUSED_STREAM, which says that it can be sent again later.
 - maximumConnectionBodyBytes: how many of them can belong to one connection, a quarter unless you say more. A larger body never fits, so it gets 413.
+- stallBytes: a client has to take so many bytes of the answers in each stallSeconds, or all that waits. It has to send as many of a body that the server keeps whole. Else a client could make me hold much memory for one byte now and then.
 - stopSeconds: how long the running requests have to finish when the server stops.
 
 	(H2Server on: 8080) limits
@@ -35,6 +36,7 @@ H2ServerLimits >> initializeSizes [
 H2ServerLimits >> initializeTimes [
 
 	super initializeTimes.
+	stallBytes := 16384.
 	stopSeconds := 10
 ]
 

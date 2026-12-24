@@ -101,6 +101,18 @@ H2ServerConnectionTest >> readSlowly: anInteger [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> repeat: aBlock until: conditionBlock [
+	"Every few milliseconds, for some seconds at most. Answers whether the condition came true."
+
+	| start |
+	start := Time millisecondClockValue.
+	[ conditionBlock value or: [ (Time millisecondsSince: start) > 3000 ] ] whileFalse: [
+			aBlock value.
+			(Delay forMilliseconds: 20) wait ].
+	^ conditionBlock value
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> requestHeaders [
 
 	^ {
@@ -126,6 +138,21 @@ H2ServerConnectionTest >> serve: aBlock [
 H2ServerConnectionTest >> serveHello [
 
 	self serve: [ :stream | self answerHelloOn: stream ]
+]
+
+{ #category : 'helpers' }
+H2ServerConnectionTest >> serveLargeAnswersWithWindow: anInteger [
+	"Three streams have more to say than any window lets them."
+
+	limits
+		stallSeconds: 0.2;
+		stallBytes: 5000.
+	self serve: [ :stream |
+			stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+			stream write: (ByteArray new: 1000000) ].
+	peer sendSettings: { (H2Settings initialWindowSize -> anInteger) }.
+	#( 1 3 5 ) do: [ :each | self ask: each ].
+	self assert: (self repeat: [ ] until: [ connection streams size = 3 ])
 ]
 
 { #category : 'running' }
@@ -844,6 +871,18 @@ H2ServerConnectionTest >> testSlowReaderIsNotStalled [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testSmallStepsThatAreEnough [
+	"The same windows, but the client takes enough in each time. The streams share what the connection takes."
+
+	| start |
+	self serveLargeAnswersWithWindow: 10000000.
+	start := Time millisecondClockValue.
+	self assert:
+		(self repeat: [ peer send: (H2WindowUpdateFrame streamId: 0 increment: 2000) ] until: [ (Time millisecondsSince: start) > 1000 ]).
+	self assert: connection streams size equals: 3
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testStalledStream [
 
 	limits stallSeconds: 0.05.
@@ -876,6 +915,46 @@ H2ServerConnectionTest >> testStreamNumbers [
 	self ask: 5.
 	self ask: 3.
 	self assertGoAway: H2ErrorCode protocolError
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testTinyStepsOfTheNetwork [
+	"The windows are open, but the client reads a byte now and then."
+
+	self serveLargeAnswersWithWindow: 10000000.
+	peer transport capacity: 100.
+	peer send: (H2WindowUpdateFrame streamId: 0 increment: 10000000).
+	self assert: (self repeat: [ peer transport receiveInto: (ByteArray new: 1) startingAt: 1 ] until: [ connection isEnding ])
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testTinyStepsOfTheSettings [
+
+	| window |
+	window := 10.
+	self serveLargeAnswersWithWindow: window.
+	self assert: (self
+			 repeat: [
+					 window := 19 - window.
+					 peer sendSettings: { (H2Settings initialWindowSize -> window) } ]
+			 until: [ connection streams isEmpty ])
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testTinyStepsOfTheSharedWindow [
+	"A byte now and then must not keep the answers of all streams in memory."
+
+	self serveLargeAnswersWithWindow: 10000000.
+	self assert: (self repeat: [ peer send: (H2WindowUpdateFrame streamId: 0 increment: 1) ] until: [ connection streams isEmpty ])
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testTinyStepsOfTheWindows [
+
+	self serveLargeAnswersWithWindow: 10.
+	self assert: (self
+			 repeat: [ #( 1 3 5 ) do: [ :each | peer send: (H2WindowUpdateFrame streamId: each increment: 1) ] ]
+			 until: [ connection streams isEmpty ])
 ]
 
 { #category : 'tests' }

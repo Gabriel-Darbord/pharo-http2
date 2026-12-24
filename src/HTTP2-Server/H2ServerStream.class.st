@@ -79,6 +79,20 @@ H2ServerStream >> isAnswered [
 	^ isAnswered
 ]
 
+{ #category : 'testing' }
+H2ServerStream >> isWaitingForMore [
+	"A whole body has to be complete. What is here and not read yet, such as the byte that came just now, changes nothing."
+
+	^ self keepsBody or: [ super isWaitingForMore ]
+]
+
+{ #category : 'testing' }
+H2ServerStream >> keepsBody [
+	"The server reads the whole body before the handler runs."
+
+	^ room isNotNil and: [ room keepsBody ]
+]
+
 { #category : 'frames' }
 H2ServerStream >> openAs: anInteger [
 
@@ -134,8 +148,10 @@ H2ServerStream >> request [
 
 { #category : 'room for the body' }
 H2ServerStream >> room: anH2Room [
+	"A whole body has to come fast enough, for it stays in memory until it is complete."
 
-	room := anH2Room
+	room := anH2Room.
+	room keepsBody ifTrue: [ received least: connection limits stallBytes ]
 ]
 
 { #category : 'sending' }
@@ -153,4 +169,11 @@ H2ServerStream >> sendHeaders: headers endStream: aBoolean [
 	isContinueExpected := false.
 	isAnswered := true.
 	super sendHeaders: headers endStream: aBoolean
+]
+
+{ #category : 'private' }
+H2ServerStream >> startReading [
+	"The server reads a whole body all the time, piece by piece. So the time does not begin again with each piece."
+
+	self keepsBody ifFalse: [ super startReading ]
 ]

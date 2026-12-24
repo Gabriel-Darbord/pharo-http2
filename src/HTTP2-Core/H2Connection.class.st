@@ -9,6 +9,8 @@ I end in two ways. #drain lets the open streams finish, takes no other, and then
 
 All that changes in me and in my streams changes while my lock is held, and nothing waits while it holds it. No code of a user runs while it is held.
 
+- bodies: since when the windows let too little of the bodies go. All my streams share one of them.
+
 #recentFrames answers the last frames in both directions. An H2FrameLog in #log: gets all of them.
 "
 Class {
@@ -57,8 +59,8 @@ Class {
 		'number',
 		'isPeerLeaving',
 		'windowUpdatesLeft',
-		'windowClosedAt',
-		'sentSinceReceived'
+		'sentSinceReceived',
+		'bodies'
 	],
 	#classInstVars : [
 		'lastNumber'
@@ -434,7 +436,7 @@ H2Connection >> initializeTimes [
 
 	number := self class nextNumber.
 	sentSinceReceived := 0.
-	openedAt := readAt := streamsAt := checkedAt := windowClosedAt := Time millisecondClockValue
+	openedAt := readAt := streamsAt := checkedAt := Time millisecondClockValue
 ]
 
 { #category : 'initialization' }
@@ -443,6 +445,10 @@ H2Connection >> initializeTransport: aTransport limits: aLimits [
 	self initialize.
 	transport := aTransport.
 	limits := aLimits.
+	transport stallBytes: limits stallBytes.
+	bodies := H2Progress new
+		          least: limits stallBytes;
+		          yourself.
 	reader := H2FrameReader connection: self transport: aTransport limits: aLimits.
 	decoder := HPACKDecoder new
 		           maximumListSize: aLimits maximumHeaderListSize;
@@ -923,11 +929,11 @@ H2Connection >> streams [
 
 { #category : 'times' }
 H2Connection >> takenAt [
-	"Since when the bodies that wait have to wait: since the network took something, or since my window was used up."
+	"When the other side took enough of all bodies for the last time. While my window is closed, what the network does says nothing about them."
 
 	^ sendWindow > 0
-		  ifTrue: [ transport takenAt ]
-		  ifFalse: [ windowClosedAt ]
+		  ifTrue: [ bodies at max: transport takenAt ]
+		  ifFalse: [ bodies at ]
 ]
 
 { #category : 'running' }
@@ -1023,7 +1029,7 @@ H2Connection >> writeData: aByteArray of: aStream endStream: aBoolean [
 
 	self allowWindowUpdates.
 	sendWindow := sendWindow - aByteArray size.
-	sendWindow > 0 ifFalse: [ windowClosedAt := Time millisecondClockValue ].
+	bodies add: aByteArray size.
 	self writeFrame: (H2DataFrame streamId: aStream id bytes: aByteArray endStream: aBoolean)
 ]
 

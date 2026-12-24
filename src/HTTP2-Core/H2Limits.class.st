@@ -22,7 +22,8 @@ What it can do now and then, but not all the time:
 How long it can take:
 - handshakeSeconds: until its first SETTINGS frame has come, with the TLS handshake before it;
 - transferSeconds: for the rest of a frame that has started;
-- stallSeconds: how long it can take nothing of a body that waits to be sent, because a window is closed or because the network has no room. The system keeps hundreds of kilobytes for a reader that is slow, and then takes nothing until half of them are read. So a short time here also ends readers that never stop reading;
+- stallSeconds: how long it can take too little of a body that waits to be sent, because a window is closed or because the network has no room. The system keeps hundreds of kilobytes for a reader that is slow, and then takes nothing until half of them are read. So a short time here also ends readers that never stop reading;
+- stallBytes: how much is enough in that time, when so much waits. One byte is enough here, for a client chose its server. H2ServerLimits asks for more;
 - keepAliveSeconds: how long it can be quiet before a PING asks whether it is still there, and keepAliveAnswerSeconds for the answer;
 - idleSeconds: how long a connection without streams stays open.
 "
@@ -46,7 +47,8 @@ Class {
 		'keepAliveSeconds',
 		'keepAliveAnswerSeconds',
 		'idleSeconds',
-		'maximumSettings'
+		'maximumSettings',
+		'stallBytes'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -126,6 +128,7 @@ H2Limits >> initializeTimes [
 	handshakeSeconds := 10.
 	transferSeconds := 20.
 	stallSeconds := 120.
+	stallBytes := 1.
 	keepAliveSeconds := 60.
 	keepAliveAnswerSeconds := 20.
 	idleSeconds := 300
@@ -261,6 +264,18 @@ H2Limits >> smallFramesPerSecond [
 H2Limits >> smallFramesPerSecond: aNumber [
 
 	smallFramesPerSecond := aNumber
+]
+
+{ #category : 'accessing' }
+H2Limits >> stallBytes [
+
+	^ stallBytes
+]
+
+{ #category : 'accessing' }
+H2Limits >> stallBytes: aNumber [
+
+	stallBytes := aNumber
 ]
 
 { #category : 'accessing' }

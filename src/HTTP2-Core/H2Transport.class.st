@@ -4,12 +4,14 @@ I carry the bytes of one connection. One process reads from me while another one
 My subclasses say how: H2SocketTransport over TCP, H2TLSTransport over TLS.
 
 Reading never waits: #receiveInto:startingAt: answers how many bytes were there. #waitForInput: waits until there can be some, or for a time, and #wakeReader ends that wait. When there is nothing to read and #isOpen is false, nothing more comes.
+
+- taken: since when the network takes too little of what is sent.
 "
 Class {
 	#name : 'H2Transport',
 	#superclass : 'Object',
 	#instVars : [
-		'takenAt'
+		'taken'
 	],
 	#category : 'HTTP2-Core-Transport',
 	#package : 'HTTP2-Core',
@@ -48,7 +50,7 @@ H2Transport >> destroy [
 H2Transport >> initialize [
 
 	super initialize.
-	takenAt := Time millisecondClockValue
+	taken := H2Progress new
 ]
 
 { #category : 'testing' }
@@ -94,16 +96,23 @@ H2Transport >> remoteAddress [
 
 { #category : 'sending' }
 H2Transport >> send: aByteArray count: count within: seconds [
-	"Sends the first bytes. Waits until the network has taken all of them, and signals H2TransportError when it takes nothing for so long."
+	"Sends the first bytes. Waits until the network has taken all of them, and signals H2TransportError when it takes too little for so long."
 
 	self subclassResponsibility
 ]
 
 { #category : 'accessing' }
-H2Transport >> takenAt [
-	"When the network took bytes of mine for the last time, on the clock of milliseconds."
+H2Transport >> stallBytes: anInteger [
+	"How many bytes the network has to take before the time for sending begins again."
 
-	^ takenAt
+	taken least: anInteger
+]
+
+{ #category : 'accessing' }
+H2Transport >> takenAt [
+	"When the network took enough bytes of mine for the last time, on the clock of milliseconds."
+
+	^ taken at
 ]
 
 { #category : 'receiving' }

@@ -111,16 +111,16 @@ H2MemoryTransport >> receiveInto: aByteArray startingAt: anInteger [
 { #category : 'sending' }
 H2MemoryTransport >> send: aByteArray count: count within: seconds [
 
-	| sent |
+	| start sent |
+	start := Time millisecondClockValue.
 	sent := 0.
 	[ sent < count ] whileTrue: [
-			| taken |
+			| size |
 			(self isLeft or: [ peer isLeft ]) ifTrue: [ H2TransportError signal: 'The other side has closed the connection' ].
-			taken := peer take: aByteArray from: sent + 1 to: count.
-			sent := sent + taken.
-			taken > 0
-				ifTrue: [ takenAt := Time millisecondClockValue ]
-				ifFalse: [ (peer waitForRoom: seconds * 1000) ifTrue: [ H2TransportError signal: 'The other side does not read' ] ] ]
+			size := peer take: aByteArray from: sent + 1 to: count.
+			sent := sent + size.
+			taken add: size.
+			size > 0 ifFalse: [ self waitForRoomSince: (start max: self takenAt) within: seconds ] ]
 ]
 
 { #category : 'private' }
@@ -146,6 +146,14 @@ H2MemoryTransport >> waitForRoom: milliseconds [
 	"Answers whether the time is over."
 
 	^ room waitTimeoutMilliseconds: milliseconds
+]
+
+{ #category : 'private' }
+H2MemoryTransport >> waitForRoomSince: aTime within: seconds [
+
+	| rest |
+	rest := (seconds * 1000) rounded - (Time millisecondsSince: aTime).
+	(rest <= 0 or: [ peer waitForRoom: rest ]) ifTrue: [ H2TransportError signal: 'The other side does not read' ]
 ]
 
 { #category : 'private' }

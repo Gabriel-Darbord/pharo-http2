@@ -43,10 +43,18 @@ How long it can take:
 | --- | --- | --- |
 | `handshakeSeconds` | 10 | the connection ends |
 | `transferSeconds` | 20, for the rest of a frame | the connection ends |
-| `stallSeconds` | 120 without progress, for a body that waits to be sent | the stream ends when its window stays closed, the connection when the network takes nothing |
+| `stallSeconds` | 120 with too little progress, see below | the stream ends when its window lets too little go or its body comes too slowly, the connection when the network takes too little |
+| `stallBytes` | 16,384 bytes on the server, one byte on the client: what is enough progress in `stallSeconds` | |
 | `keepAliveSeconds` | 60 on the server, 15 on the client; then a PING asks | |
 | `keepAliveAnswerSeconds` | 20, for the answer to that PING | the connection ends |
 | `idleSeconds` | 300 without a stream | the connection ends |
+
+A client has to take at least `stallBytes` of the answers in each `stallSeconds`, or all
+that waits for it. All streams of a connection count together, except one whose own window
+is closed: that one counts alone. A client also has to send as much of a body that the
+server keeps whole. So one byte now and then does not hold the memory of the server.
+After `streamsBodies: true` every byte of a body is enough, because the handler can talk
+with its client for a long time.
 
 `stallSeconds` is long for a reason. The system keeps hundreds of kilobytes on their way to
 a slow reader. It can take nothing more from the server for a minute, although the other
@@ -65,7 +73,8 @@ Only for a server, in `H2ServerLimits`:
 | `stopSeconds` | 10 | `stop` ends what still runs |
 
 The length that a client announces counts for its own connection only. The others lose room
-only for bytes that have come. A compressed body counts with what it becomes. After
+only for bytes that have come. A compressed body stays packed, and counts so, until all of it has
+come. Then it counts with what it becomes, until its request is over. After
 `streamsBodies: true` only the bytes that wait for the handler count, and a stream whose
 bytes find no room ends.
 
@@ -84,9 +93,10 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | WINDOW_UPDATE frames without an end | `nuisances`, after ten of them for each stream and each DATA frame that was sent |
 | Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances` |
 | SETTINGS frames full of entries ([CVE-2020-11080](https://nvd.nist.gov/vuln/detail/CVE-2020-11080)) | `maximumSettings`, and `nuisances` for those that move the windows of all streams |
-| Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize` and `stallSeconds` |
+| Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `stallSeconds` and `stallBytes` |
 | Large bodies that are announced and never come | `maximumConnectionBodyBytes` |
-| Silence, or one byte now and then | the times above |
+| Silence, or one byte now and then | the times above, and `stallBytes` |
+| A small compressed body that becomes a large one | `maximumEntitySize:`, and it is unpacked only once it is complete |
 
 `checks/run.sh hostile` runs these attacks against the server, see [Checks](checks.md).
 
@@ -96,11 +106,15 @@ The limits multiply. This is the most that strangers can make a server hold, bes
 your handlers hold:
 
 - the bodies of requests: `maximumBodyBytes`, and what is on its way. Several connections
-  together can still fill it with bytes that they really send. Requests with a body are
-  then refused until those end;
+  together can still fill it. They have to send these bytes, and go on with `stallBytes`
+  in each `stallSeconds`. A compressed body takes more than was sent, but only while its
+  handler runs. Requests with a body are refused until there is room again;
 - the answers that nobody reads: `maximumConnections` × `maximumStreams` ×
-  `sendBufferSize`. With the defaults that is more than one gigabyte, for `stallSeconds`.
+  `sendBufferSize`. With the defaults that is more than one gigabyte. A client that takes
+  nothing holds its part for `stallSeconds`. One that takes `stallBytes` in each
+  `stallSeconds` holds it until it has everything.
 
 A server that is open to everybody should have lower limits than the defaults, or a proxy
-in front of it. `maximumStreams` is the first one to lower. A client that wants more
-streams at the same time only waits.
+in front of it. `maximumStreams` is the first one to lower. An `H2Client` that wants more
+streams at the same time waits for a place, as long as the server does something for its
+other requests, see [its `timeout:`](client.md).

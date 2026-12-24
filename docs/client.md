@@ -116,7 +116,9 @@ client timeLimit: 60
 
 - `timeout:` is how many seconds the server can do nothing while you wait for it. It is
   also the time to connect. A request that waits because the server allows no more streams
-  has it too: the time begins again each time another request gets its place.
+  has it too. Its time begins again each time the server does something for another
+  request of the same connection, so a long answer can make it wait for long. Use
+  `timeLimit:` for a hard limit.
 - `timeLimit:` is for a whole exchange, from its start to the end of its answer. There
   is none unless you set it. An exchange can also have its own, with
   `H2Exchange>>timeLimit:` before `start`.

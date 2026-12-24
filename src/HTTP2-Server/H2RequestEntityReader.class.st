@@ -1,5 +1,5 @@
 "
-I read the whole body of a request for a server. The room of the stream grows with the bytes that I keep. Those of a compressed body count once they are unpacked.
+I read the whole body of a request for a server. The room of the stream grows with the bytes that I keep. A compressed body stays packed until all of it has come, and only then counts with its unpacked size.
 
 	(H2RequestEntityReader on: stream)
 		maximumSize: 1000000;
@@ -43,22 +43,23 @@ H2RequestEntityReader >> maximumSize: anInteger [
 
 { #category : 'private' }
 H2RequestEntityReader >> readerFor: aZnMessage [
-	"Zinc gets a body that is here and unpacked already."
+	"Zinc gets a body that is here and unpacked already. A compressed one stays as it is until all of it has come. Else a few bytes could take much room for as long as the client likes."
 
-	| reader headers |
+	| reader headers packed |
 	reader := super readerFor: aZnMessage.
+	(aZnMessage headers hasContentLength and: [ aZnMessage headers contentLength > maximumSize ]) ifTrue: [
+		ZnEntityTooLarge signal ].
 	reader isGzipped ifFalse: [
-			(aZnMessage headers hasContentLength and: [ aZnMessage headers contentLength > maximumSize ]) ifTrue: [
-				ZnEntityTooLarge signal ].
 			^ reader
 				  stream: (self keep: reader stream noting: [ :count |  ]);
 				  yourself ].
+	packed := self keep: reader stream noting: [ :count |  ].
 	headers := aZnMessage headers copy.
 	headers
 		removeKey: 'Content-Encoding';
 		clearContentLength.
 	^ reader
 		  headers: headers;
-		  stream: (self keep: (GZipReadStream on: reader stream) noting: [ :count | stream countUnpacked: count ]);
+		  stream: (self keep: (GZipReadStream on: packed) noting: [ :count | stream countUnpacked: count ]);
 		  yourself
 ]

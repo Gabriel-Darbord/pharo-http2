@@ -248,6 +248,12 @@ H2TLSTransport >> session [
 	^ session
 ]
 
+{ #category : 'accessing' }
+H2TLSTransport >> stallBytes: anInteger [
+
+	transport stallBytes: anInteger
+]
+
 { #category : 'handshake' }
 H2TLSTransport >> takeHandshakeStep [
 	"Answers whether the handshake is finished. A failure has a message for the other side, which says why."

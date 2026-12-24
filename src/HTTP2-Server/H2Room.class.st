@@ -90,6 +90,12 @@ H2Room >> initializeOfConnection: anH2Budget ofServer: anotherH2Budget limits: a
 ]
 
 { #category : 'accessing' }
+H2Room >> keepsBody [
+
+	^ keepsBody
+]
+
+{ #category : 'accessing' }
 H2Room >> keepsBody: aBoolean [
 
 	keepsBody := aBoolean

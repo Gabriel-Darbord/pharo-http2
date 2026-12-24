@@ -119,6 +119,28 @@ H2ServerTest >> testBodyThatNeverFits [
 	self assert: (client post: '/' contents: (ByteArray new: 20000)) isSuccess
 ]
 
+{ #category : 'tests - limits' }
+H2ServerTest >> testCompressedBodyWaitsPacked [
+	"A few bytes that become many must not take the room of the others before the request is complete."
+
+	| peer random packed |
+	random := Random seed: 1.
+	packed := ByteArray streamContents: [ :out |
+			          (GZipWriteStream on: out)
+				          nextPutAll: ((1 to: 150000) collect: [ :each | random nextInteger: 255 ] as: ByteArray);
+				          nextPutAll: (ByteArray new: 3000000);
+				          close ].
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') , { ('content-encoding' -> 'gzip') } on: 1 endStream: false.
+	1 to: packed size by: 10000 do: [ :start |
+	peer sendData: (packed copyFrom: start to: (start + 9999 min: packed size)) on: 1 endStream: false ].
+	self waitUntil: [ server heldBodyBytes >= packed size ].
+	(Delay forMilliseconds: 200) wait.
+	self assert: server heldBodyBytes equals: packed size.
+	peer sendData: #[  ] on: 1 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '200'
+]
+
 { #category : 'tests - errors' }
 H2ServerTest >> testConnect [
 
@@ -563,6 +585,45 @@ H2ServerTest >> testTrailers [
 		start.
 	self assert: exchange value contents equals: 'abc'.
 	self assert: (exchange trailers at: 'X-Sum') equals: '6'
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testTrickledBody [
+	"A client that sends a byte now and then must not keep the room of its body."
+
+	| peer |
+	server limits
+		stallSeconds: 0.2;
+		stallBytes: 5000.
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') on: 1 endStream: false.
+	peer sendData: (ByteArray new: 10000) on: 1 endStream: false.
+	self waitUntil: [ server heldBodyBytes >= 10000 ].
+	self waitUntil: [
+			server heldBodyBytes = 0 or: [
+					peer sendData: #[ 1 ] on: 1 endStream: false.
+					false ] ]
+]
+
+{ #category : 'tests - limits' }
+H2ServerTest >> testTrickledStream [
+	"A handler that reads the body as a stream can talk with its client for a long time, a few bytes at a time."
+
+	| peer |
+	server limits
+		stallSeconds: 0.2;
+		stallBytes: 5000.
+	server
+		streamsBodies: true;
+		onRequest: [ :request | ZnResponse ok: (ZnEntity text: request entity stream upToEnd size asString) ].
+	peer := self newPeer.
+	peer sendHeaders: (self headersFor: '/') on: 1 endStream: false.
+	10 timesRepeat: [
+			peer sendData: #[ 1 ] on: 1 endStream: false.
+			(Delay forMilliseconds: 50) wait ].
+	peer sendData: #[  ] on: 1 endStream: true.
+	self assert: peer nextHeaders first equals: ':status' -> '200'.
+	self assert: (peer nextBodyOn: 1) asString equals: '10'
 ]
 
 { #category : 'tests - errors' }

@@ -407,6 +407,25 @@ H2ClientConnectionTest >> testTrailers [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testWaitingWhileAnotherIsServed [
+	"The server does something all the time, only not yet for the one that waits."
+
+	| first second |
+	self connect: { (H2Settings maximumStreams -> 1) }.
+	first := self get.
+	second := self get.
+	second timeout: 300.
+	peer sendHeaders: { (':status' -> '200') } on: 1 endStream: false.
+	10 timesRepeat: [
+			(Delay forMilliseconds: 80) wait.
+			peer sendData: #[ 1 ] on: 1 endStream: false ].
+	peer sendData: #[ 1 ] on: 1 endStream: true.
+	self assert: (self bodyOf: first) size equals: 11.
+	self answer: 'Hello' on: 3.
+	self assert: (self bodyOf: second) equals: 'Hello' asByteArray
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testWaitingWhileOthersEnd [
 	"As long as places become free, a request can wait longer than its time for silence."
 
