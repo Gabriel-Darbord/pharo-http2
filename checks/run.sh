@@ -36,6 +36,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(dirname "$here")
 cache=${HTTP2_CACHE:-$HOME/.cache/pharo-http2}
 mkdir -p "$cache"
+cache=$(cd "$cache" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/pharo-http2.XXXXXX")
 pids=''
 container=''
@@ -146,6 +147,7 @@ checksum() {
 prepare_pharo() {
 	if [ -n "${HTTP2_IMAGE:-}" ]; then
 		vm=${HTTP2_VM:?HTTP2_VM is the VM for HTTP2_IMAGE}
+		vm=$(cd "$(dirname "$vm")" && pwd)/$(basename "$vm")
 		cp "$HTTP2_IMAGE" "$work/image/pharo.image"
 		cp "${HTTP2_IMAGE%.image}.changes" "$work/image/pharo.changes"
 		cp "$(dirname "$HTTP2_IMAGE")"/*.sources "$work/image/"
@@ -317,6 +319,7 @@ check_memory() {
 mkdir "$work/image"
 prepare_certificate
 prepare_pharo
+cd "$work" # Pharo writes PharoDebug.log where it is started.
 for check in $checks; do
 	echo
 	echo "== $check"

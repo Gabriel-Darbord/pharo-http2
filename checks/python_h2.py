@@ -92,8 +92,8 @@ class Peer:
                 for event in self.h2.receive_data(data):
                     try:
                         self.handle(event)
-                    except h2.exceptions.StreamClosedError:
-                        pass  # A later frame of the same data has closed it.
+                    except (h2.exceptions.StreamClosedError, h2.exceptions.StreamIDTooLowError):
+                        pass  # A later frame of the same data has closed it, so h2 cannot answer.
                 self.wake.set()
         except (ConnectionError, ssl.SSLError):
             pass
