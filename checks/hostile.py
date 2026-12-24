@@ -6,7 +6,7 @@
 """Strangers who do not follow the rules.
 
     hostile.py clients PLAIN_PORT TLS_PORT COUNT PROCESS_ID [SEED]
-    hostile.py attacks PLAIN_PORT PROCESS_ID
+    hostile.py attacks PLAIN_PORT WHOLE_PORT PROCESS_ID
     hostile.py server [SEED]
 
 clients opens COUNT connections to an H2CheckServer. Each sends a correct conversation
@@ -15,7 +15,9 @@ of TLS, the others below it. Then the server must still answer, and hold no
 connection, no stream and no process of those that have gone.
 
 attacks does what is known to have hurt other servers, one attack after the other. Each
-must end with the end of its connection, and another client must be served meanwhile.
+must end with the end of its connection, and another client must be served meanwhile. The
+server at WHOLE_PORT gives its handlers whole bodies, and must not keep room for bodies
+that were only promised.
 
 server listens on a free port and says which. It gives each client an answer with the same
 kinds of errors, for H2HostileServers.
@@ -384,6 +386,22 @@ def settings_flood():
         yield frame(SETTINGS)
 
 
+def moving_windows():
+    """Each SETTINGS frame changes the windows of all streams, again and again."""
+    yield BEGIN
+    for stream in range(1, 200, 2):
+        yield frame(HEADERS, END_HEADERS, stream, request("/echo", "POST"))
+    while True:
+        yield frame(SETTINGS, payload=struct.pack(">HIHI", 4, 65535, 4, 65534) * 16)
+
+
+def large_settings():
+    """CVE-2020-11080: a SETTINGS frame that is full of entries."""
+    yield BEGIN
+    while True:
+        yield frame(SETTINGS, payload=struct.pack(">HIHI", 4, 65535, 4, 65534) * 1365)
+
+
 def ping_flood():
     """CVE-2019-9512"""
     yield BEGIN
@@ -430,6 +448,15 @@ def tiny_windows():
             yield frame(WINDOW_UPDATE, 0, stream, struct.pack(">I", 1))
 
 
+def tiny_connection_window():
+    """The same with the window that all streams share."""
+    yield PREFACE + frame(SETTINGS, payload=struct.pack(">HI", 4, (1 << 31) - 1))
+    for stream in range(1, 100, 2):
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, request("/bytes/1000000"))
+    while True:
+        yield frame(WINDOW_UPDATE, payload=struct.pack(">I", 1))
+
+
 def unread_answers():
     """CVE-2019-9517: large answers, open windows, and nobody who reads."""
     yield PREFACE + frame(SETTINGS, payload=struct.pack(">HI", 4, (1 << 31) - 1)) + OPEN_WINDOW
@@ -453,9 +480,9 @@ def too_much_data():
 
 
 ENDING = [
-    rapid_reset, made_you_reset, endless_headers, endless_empty_headers, header_bomb, settings_flood, ping_flood,
-    empty_frames, priority_flood, unknown_flood, window_flood, tiny_windows, unfinished_requests,
-    too_much_data,
+    rapid_reset, made_you_reset, endless_headers, endless_empty_headers, header_bomb, settings_flood, moving_windows,
+    large_settings, ping_flood, empty_frames, priority_flood, unknown_flood, window_flood, tiny_windows,
+    tiny_connection_window, unfinished_requests, too_much_data,
 ]  # fmt: skip
 
 
@@ -500,7 +527,7 @@ def end_code(received):
     return code
 
 
-async def attack_all(port, process):
+async def attack_all(port, whole, process):
     failures = []
     for each in ENDING:
         before = await quiet_state(port)
@@ -524,6 +551,7 @@ async def attack_all(port, process):
         check_quiet(before, after)
     await attack_without_reading(port, process)
     await attack_with_silence(port, process)
+    await attack_with_promises(port, whole)
     if failures:
         sys.exit("The server did not end: " + ", ".join(failures))
 
@@ -572,6 +600,37 @@ async def attack_with_silence(port, process):
     for _, writer in connections:
         writer.transport.abort()
     check_quiet(before, await quiet_state(port, before))
+
+
+async def attack_with_promises(port, whole):
+    """One connection says that large bodies will come, as many as fit, and sends nothing of them."""
+    before = await quiet_state(port)
+    _, writer = await asyncio.open_connection(HOST, whole)
+    block = request("/", "POST", [("content-length", str(16 * MEGABYTE))])
+    writer.write(BEGIN + b"".join(frame(HEADERS, END_HEADERS, stream, block) for stream in range(1, 200, 2)))
+    await writer.drain()
+    await asyncio.sleep(1)
+    start = time.monotonic()
+    kinds = await asyncio.wait_for(post(whole, b"Hello"), 20)
+    print(f"promises: 1600 MB were promised, and another client sent a body and waited {time.monotonic() - start:.2f} s")
+    assert HEADERS in kinds and RST_STREAM not in kinds, "the body of another client was refused"
+    writer.transport.abort()
+    check_quiet(before, await quiet_state(port, before))
+
+
+async def post(port, body):
+    """The kinds of the frames that the server sends for the stream, until it ends."""
+    reader, writer = await asyncio.open_connection(HOST, port)
+    writer.write(BEGIN + frame(HEADERS, END_HEADERS, 1, request("/", "POST")) + frame(DATA, END_STREAM, 1, body))
+    kinds = []
+    while True:
+        head = await reader.readexactly(9)
+        await reader.readexactly(int.from_bytes(head[:3], "big"))
+        if int.from_bytes(head[5:], "big") == 1:
+            kinds.append(head[3])
+            if head[3] == RST_STREAM or head[4] & END_STREAM:
+                writer.transport.abort()
+                return kinds
 
 
 # --- A server

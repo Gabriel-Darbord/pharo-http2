@@ -51,7 +51,8 @@ out or added. One of ten does that to the bytes of TLS. After all of them, the s
 still answer, and hold no connection, no stream and no process of them.
 
 Then come the attacks in the table of [Limits](limits.md). Each must end with the end of its
-connection, and another client must be served meanwhile.
+connection, and another client must be served meanwhile. A connection that only announces
+large bodies breaks no rule, so it stays, and another client must still get its body through.
 
 The other direction has a server that gives the client broken answers. Each request must end
 with an answer or an `H2Error`.

@@ -25,6 +25,7 @@ What the other side can fill:
 | `maximumStreams` | 100 | the stream is refused |
 | `maximumHeaderListSize` | 65,536 bytes | the stream ends |
 | `maximumContinuations` | 64 frames for one block of headers | the connection ends |
+| `maximumSettings` | 32 entries in one SETTINGS frame | the connection ends |
 | `streamWindow` | 262,144 bytes | the other side has to wait; the connection or the stream ends if it does not |
 | `connectionWindow` | 1,048,576 bytes | the same |
 | `sendBufferSize` | 65,536 bytes for each stream | your process that writes waits |
@@ -41,19 +42,31 @@ How long it can take:
 | Limit | Default | When it is reached |
 | --- | --- | --- |
 | `handshakeSeconds` | 10 | the connection ends |
-| `transferSeconds` | 20, for the rest of a frame, and for the network to take ours | the connection ends |
-| `stallSeconds` | 60, until a window opens for a body that waits | the stream ends |
+| `transferSeconds` | 20, for the rest of a frame | the connection ends |
+| `stallSeconds` | 120 without progress, for a body that waits to be sent | the stream ends when its window stays closed, the connection when the network takes nothing |
 | `keepAliveSeconds` | 60 on the server, 15 on the client; then a PING asks | |
 | `keepAliveAnswerSeconds` | 20, for the answer to that PING | the connection ends |
 | `idleSeconds` | 300 without a stream | the connection ends |
+
+`stallSeconds` is long for a reason. The system keeps hundreds of kilobytes on their way to
+a slow reader. It can take nothing more from the server for a minute, although the other
+side reads all the time. For the same reason the answer to a PING gets `stallSeconds` when
+much was sent before it. A client that reads slowly without a pause keeps its connection as
+long as it likes.
 
 Only for a server, in `H2ServerLimits`:
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
 | `maximumConnections` | 256 | the new connection is closed |
-| `maximumBodyBytes` | 268,435,456 bytes, the bodies of all requests together | the request is refused and can be sent again later; the answer is 503 when its length was not known |
+| `maximumBodyBytes` | 268,435,456 bytes, the bodies of all requests together | a new request with a body is refused and can be sent again later; one whose body is coming gets 503 |
+| `maximumConnectionBodyBytes` | a quarter of `maximumBodyBytes`, the bodies of one connection | the same; a body that is larger gets 413 |
 | `stopSeconds` | 10 | `stop` ends what still runs |
+
+The length that a client announces counts for its own connection only. The others lose room
+only for bytes that have come. A compressed body counts with what it becomes. After
+`streamsBodies: true` only the bytes that wait for the handler count, and a stream whose
+bytes find no room ends.
 
 The limits of Zinc work too: `maximumEntitySize:` for the body of one request, and
 `maximumNumberOfDictionaryEntries:` for the number of headers.
@@ -69,7 +82,9 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | Tiny windows ([CVE-2019-9511](https://nvd.nist.gov/vuln/detail/CVE-2019-9511)) | `smallFrames` |
 | WINDOW_UPDATE frames without an end | `nuisances`, after ten of them for each stream and each DATA frame that was sent |
 | Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances` |
-| Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `transferSeconds` and `stallSeconds` |
+| SETTINGS frames full of entries ([CVE-2020-11080](https://nvd.nist.gov/vuln/detail/CVE-2020-11080)) | `maximumSettings`, and `nuisances` for those that move the windows of all streams |
+| Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize` and `stallSeconds` |
+| Large bodies that are announced and never come | `maximumConnectionBodyBytes` |
 | Silence, or one byte now and then | the times above |
 
 `checks/run.sh hostile` runs these attacks against the server, see [Checks](checks.md).
@@ -79,7 +94,9 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 The limits multiply. This is the most that strangers can make a server hold, beside what
 your handlers hold:
 
-- the bodies of requests: `maximumBodyBytes`, and what is on its way;
+- the bodies of requests: `maximumBodyBytes`, and what is on its way. Several connections
+  together can still fill it with bytes that they really send. Requests with a body are
+  then refused until those end;
 - the answers that nobody reads: `maximumConnections` × `maximumStreams` ×
   `sendBufferSize`. With the defaults that is more than one gigabyte, for `stallSeconds`.
 

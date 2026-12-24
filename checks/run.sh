@@ -111,12 +111,12 @@ within() {
 	cat "$work/command.log"
 }
 
-# Starts a server and waits until it says where it listens. Sets plain, tls, zinc and
-# server_pid from a line such as "listening plain=1 tls=2".
+# Starts a server and waits until it says where it listens. Sets plain, tls, whole, zinc
+# and server_pid from a line such as "listening plain=1 tls=2".
 serve() {
 	local log=$work/$1.log line=
 	shift
-	plain='' tls='' zinc=''
+	plain='' tls='' whole='' zinc=''
 	"$@" >"$log" 2>&1 &
 	server_pid=$!
 	pids="$pids $server_pid"
@@ -135,6 +135,7 @@ serve() {
 		case $pair in
 			plain=*) plain=${pair#plain=} ;;
 			tls=*) tls=${pair#tls=} ;;
+			whole=*) whole=${pair#whole=} ;;
 			zinc=*) zinc=${pair#zinc=} ;;
 		esac
 	done
@@ -309,7 +310,7 @@ check_random() {
 
 check_hostile() {
 	serve_pharo
-	within 600 python hostile.py attacks "$plain" "$server_pid"
+	within 600 python hostile.py attacks "$plain" "$whole" "$server_pid"
 	within 1800 python hostile.py clients "$plain" "$tls" "$connections" "$server_pid" "$seed"
 	serves_still
 	serve hostile uv run --quiet --script "$here/hostile.py" server "$seed"

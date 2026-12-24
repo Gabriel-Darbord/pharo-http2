@@ -97,8 +97,7 @@ See [Limits](limits.md). Set them before `start`.
 - A handler cannot answer a status below 200. The server sends 100 by itself when the
   client waits for it and somebody reads the body.
 - When a request has the same header twice with equal values, Zinc keeps one of them.
-- `maximumEntitySize:` counts for the body of one request. `H2ServerLimits` adds a limit
-  for the bodies of all requests together.
-- The log events of Zinc do not show the size of an answer.
+- `maximumEntitySize:` counts for the body of one request. `H2ServerLimits` adds limits
+  for the bodies of one connection, and of all requests together.
 - At its start, the server makes the table of semaphores of the virtual machine larger,
   because each connection needs three of them.
