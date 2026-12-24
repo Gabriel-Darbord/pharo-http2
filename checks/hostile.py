@@ -161,15 +161,17 @@ async def open_connection(port):
     while refusals < 50 and time.monotonic() < end:
         try:
             return await asyncio.open_connection(HOST, port)
-        except ConnectionError:
-            refusals += 1
-            open_connection.refused += 1
-            await asyncio.sleep(0.1)
         except OSError as error:
-            if error.errno != errno.EADDRNOTAVAIL:
+            # macOS says EINVAL when the connection was refused after it had opened.
+            if isinstance(error, ConnectionError) or error.errno == errno.EINVAL:
+                refusals += 1
+                open_connection.refused += 1
+                await asyncio.sleep(0.1)
+            elif error.errno == errno.EADDRNOTAVAIL:
+                open_connection.waited = True
+                await asyncio.sleep(1)
+            else:
                 raise
-            open_connection.waited = True
-            await asyncio.sleep(1)
     raise ConnectionError("The server takes no more connections, or the system has no free port")
 
 
