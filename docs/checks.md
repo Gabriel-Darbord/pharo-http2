@@ -1,0 +1,65 @@
+# Tests and checks
+
+The tests need nothing but the image. The checks run the library against other programs,
+and measure it.
+
+## Tests
+
+Load the group `tests`, then run the packages `HTTP2-HPACK-Tests` and `HTTP2-Tests` in the
+test runner. They use servers in the same image only, and files that they make themselves.
+
+## Checks
+
+```sh
+checks/run.sh                    # all of them, on Pharo 14
+PHARO=130 checks/run.sh h2spec   # one of them, on Pharo 13
+```
+
+It runs on macOS and on Linux. The head of [the script](../checks/run.sh) says which programs
+it needs and what can be set. It downloads the newest image of that Pharo, loads this
+checkout, and starts the client and the server as two processes. It ends with an error when
+one check fails, and then says where the logs are.
+
+| Check | What it does |
+| --- | --- |
+| `hpack` | Reads the cases of [hpack-test-case](https://github.com/http2jp/hpack-test-case), which several other programs wrote. Then Python's `hpack` reads what Pharo writes. |
+| `h2spec` | Runs [h2spec](https://github.com/summerwind/h2spec) against the server, in strict mode, with TLS and without. No case may fail or be left out. |
+| `peers` | Uses the server with `curl` (nghttp2) and Python's `httpx`. |
+| `nginx` | Uses the client with nginx: files in both directions, a server that ends the connection every 100 requests, and one that only knows HTTP/1.1. |
+| `random` | Exchanges random messages with Python's `h2`, as client and as server, with TLS and without. |
+| `hostile` | Sends broken bytes and known attacks to the server, and broken answers to the client. |
+| `timing` | Compares HTTP/2 with Zinc, see [HTTP/2 or Zinc](zinc.md). |
+| `memory` | Sends many requests and looks at the memory of both sides ten times. |
+
+The versions of h2spec, nginx, the Python packages and the test cases are pinned in the
+scripts. Nothing of them is in this repository.
+
+### Random exchanges
+
+A body has between no byte and 10 MB, as often a small size as a large one. The windows of
+both sides go from one byte to a megabyte. Half of the requests have trailers. Some are
+cancelled by the client, and some are ended by the server in the middle. All others must
+come back with the same bytes, headers and trailers.
+
+`SEED` begins the random numbers, and `EXCHANGES` says how many. The time at which things
+happen is not the same in each run, so a failure may not come again with the same seed.
+
+### Hostile input
+
+Most connections begin with a correct conversation, in which some bytes are changed, left
+out or added. One of ten does that to the bytes of TLS. After all of them, the server must
+still answer, and hold no connection, no stream and no process of them.
+
+Then come the attacks in the table of [Limits](limits.md). Each must end with the end of its
+connection, except the flood of WINDOW_UPDATE frames, during which other clients must be
+served.
+
+The other direction has a server that gives the client broken answers. Each request must end
+with an answer or an `H2Error`.
+
+## In CI
+
+CI runs the tests and all checks on Linux, for each version of Pharo that the README names.
+The jobs for Pharo 15, the development version, do not hold a merge.
+
+Nothing was run on Windows.

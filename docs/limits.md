@@ -1,0 +1,90 @@
+# Limits
+
+The other side of a connection is a stranger. It can send anything, or nothing at all. So
+everything that it can fill has a limit, and every wait has an end. Reaching a limit ends
+the stream or the connection, never the image.
+
+```smalltalk
+server := H2Server on: 8080.
+server limits
+	maximumConnections: 50;
+	maximumStreams: 20;
+	maximumHeaderListSize: 16384
+```
+
+`H2Client>>limits` answers the same object without the values of the server. Changes count
+for the next connection. The class comments of `H2Limits` and `H2ServerLimits` say what
+each one means.
+
+## Defaults
+
+What the other side can fill:
+
+| Limit | Default | When it is reached |
+| --- | --- | --- |
+| `maximumStreams` | 100 | the stream is refused |
+| `maximumHeaderListSize` | 65,536 bytes | the stream ends |
+| `maximumContinuations` | 64 frames for one block of headers | the connection ends |
+| `streamWindow` | 262,144 bytes | the other side has to wait; the connection or the stream ends if it does not |
+| `connectionWindow` | 1,048,576 bytes | the same |
+| `sendBufferSize` | 65,536 bytes for each stream | your process that writes waits |
+
+What the other side can do now and then, but not all the time:
+
+| Limit | Default | When it is reached |
+| --- | --- | --- |
+| `nuisances` | 1000 at once, then 100 in each second (`nuisancesPerSecond`) | the connection ends |
+| `smallFrames` | 10,000 at once, then 1000 in each second (`smallFramesPerSecond`) | the connection ends |
+
+How long it can take:
+
+| Limit | Default | When it is reached |
+| --- | --- | --- |
+| `handshakeSeconds` | 10 | the connection ends |
+| `transferSeconds` | 20, for the rest of a frame, and for the network to take ours | the connection ends |
+| `stallSeconds` | 60, until a window opens for a body that waits | the stream ends |
+| `keepAliveSeconds` | 60 on the server, 15 on the client; then a PING asks | |
+| `keepAliveAnswerSeconds` | 20, for the answer to that PING | the connection ends |
+| `idleSeconds` | 300 without a stream | the connection ends |
+
+Only for a server, in `H2ServerLimits`:
+
+| Limit | Default | When it is reached |
+| --- | --- | --- |
+| `maximumConnections` | 256 | the new connection is closed |
+| `maximumBodyBytes` | 268,435,456 bytes, the bodies of all requests together | the request is refused and can be sent again later; the answer is 503 when its length was not known |
+| `stopSeconds` | 10 | `stop` ends what still runs |
+
+The limits of Zinc work too: `maximumEntitySize:` for the body of one request, and
+`maximumNumberOfDictionaryEntries:` for the number of headers.
+
+## Known attacks
+
+| Attack | What stops it |
+| --- | --- |
+| Streams that are opened and cancelled at once ([CVE-2023-44487](https://nvd.nist.gov/vuln/detail/CVE-2023-44487)) | `nuisances`. A handler that still runs counts for `maximumStreams` even after its stream was cancelled |
+| Mistakes that make the server cancel the streams ([CVE-2025-8671](https://nvd.nist.gov/vuln/detail/CVE-2025-8671)) | the same |
+| Headers that never end ([CVE-2024-27316](https://nvd.nist.gov/vuln/detail/CVE-2024-27316)) | `maximumContinuations`, and the size of a block |
+| A few bytes that stand for many headers ([CVE-2016-6581](https://nvd.nist.gov/vuln/detail/CVE-2016-6581)) | `maximumHeaderListSize`, counted while the block is read |
+| Tiny windows ([CVE-2019-9511](https://nvd.nist.gov/vuln/detail/CVE-2019-9511)) | `smallFrames` |
+| Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances` |
+| Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `transferSeconds` and `stallSeconds` |
+| Silence, or one byte now and then | the times above |
+
+WINDOW_UPDATE frames can come without end. Each costs the server no more than it costs the
+client, and the other clients are served meanwhile.
+
+`checks/run.sh hostile` runs these attacks against the server, see [Checks](checks.md).
+
+## How much memory
+
+The limits multiply. This is the most that strangers can make a server hold, beside what
+your handlers hold:
+
+- the bodies of requests: `maximumBodyBytes`, and what is on its way;
+- the answers that nobody reads: `maximumConnections` × `maximumStreams` ×
+  `sendBufferSize`. With the defaults that is more than one gigabyte, for `stallSeconds`.
+
+A server that is open to everybody should have lower limits than the defaults, or a proxy
+in front of it. `maximumStreams` is the first one to lower. A client that wants more
+streams at the same time only waits.

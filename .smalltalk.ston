@@ -1,0 +1,18 @@
+SmalltalkCISpec {
+  #loading : [
+    SCIMetacelloLoadSpec {
+      #baseline : 'HTTP2',
+      #directory : 'src',
+      #load : [ 'all' ],
+      #ignoreImage : true,
+      #onConflict : #useIncoming,
+      #onUpgrade : #useIncoming
+    }
+  ],
+  #testing : {
+    #packages : [
+      'HTTP2-HPACK-Tests',
+      'HTTP2-Tests'
+    ]
+  }
+}

@@ -137,7 +137,7 @@ H2Server >> log: aFrameLog [
 	self connections do: [ :each | each log: aFrameLog ]
 ]
 
-{ #category : 'connections' }
+{ #category : 'private - logging' }
 H2Server >> logConnectionClosed: aTransport [
 	"Zinc cannot print this event without an address."
 
@@ -152,8 +152,9 @@ H2Server >> logConnectionClosed: aTransport [
 H2Server >> makeRoomForSockets [
 	"A socket takes three of the semaphores that the VM can signal, and the VM has room for 256 of them at first. Pharo makes room 20 at a time, hence the last number."
 
-	| count |
-	count := (Smalltalk externalObjects count: [ :each | each isNotNil ]) + (limits maximumConnections + 1 * 3) + 20.
+	| count sockets |
+	sockets := limits maximumConnections + 1.
+	count := (Smalltalk externalObjects count: [ :each | each isNotNil ]) + (sockets * 3) + 20.
 	Smalltalk vm maxExternalSemaphores ifNotNil: [ :size |
 		size < count ifTrue: [ Smalltalk vm maxExternalSemaphoresSilently: (count min: 65535) ] ]
 ]
