@@ -17,6 +17,16 @@ H2ResponseHeaders class >> pseudoHeaderNames [
 	^ #( ':status' )
 ]
 
+{ #category : 'converting' }
+H2ResponseHeaders >> asZnResponse [
+	"Without its body. Zinc has no name for HTTP/2, so its version says HTTP/1.1."
+
+	^ ZnResponse new
+		  statusLine: (ZnStatusLine code: self status);
+		  headers: self asZnHeaders;
+		  yourself
+]
+
 { #category : 'checking' }
 H2ResponseHeaders >> check [
 	"101 changes the protocol of a connection, which HTTP/2 does not allow (RFC 9113, 8.6)."

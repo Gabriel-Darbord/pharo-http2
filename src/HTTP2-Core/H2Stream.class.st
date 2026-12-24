@@ -40,7 +40,8 @@ Class {
 		'isOpened',
 		'isReading',
 		'startedAt',
-		'timeLimit'
+		'timeLimit',
+		'trailersBlock'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -143,6 +144,16 @@ H2Stream >> failure [
 ]
 
 { #category : 'sending' }
+H2Stream >> finishBody [
+	"After what a Zinc entity has written. Signals H2MalformedMessage when a trailer breaks a rule."
+
+	| headers |
+	trailersBlock ifNil: [ ^ self finishSending ].
+	headers := trailersBlock value collect: [ :each | HPACKHeader name: each key asLowercase value: each value asString ] as: Array.
+	self finishSendingWithTrailers: (H2Trailers from: headers) fields
+]
+
+{ #category : 'sending' }
 H2Stream >> finishSending [
 	"The body is complete."
 
@@ -189,6 +200,12 @@ H2Stream >> growSendWindow: anInteger [
 H2Stream >> hasLostBytes [
 
 	^ failure isNotNil and: [ isRemoteEnded not ]
+]
+
+{ #category : 'sending' }
+H2Stream >> hasTrailersToSend [
+
+	^ trailersBlock isNotNil
 ]
 
 { #category : 'accessing' }
@@ -258,6 +275,13 @@ H2Stream >> isWaitingForPeer [
 	^ isRemoteEnded not and: [ receiveQueue isEmpty and: [ isReading or: [ isSendingDone ] ] ]
 ]
 
+{ #category : 'receiving' }
+H2Stream >> isWithoutBody [
+	"Whether the message is complete and nothing is left to read. Does not wait."
+
+	^ isRemoteEnded and: [ receiveQueue isEmpty ]
+]
+
 { #category : 'accessing' }
 H2Stream >> milliseconds [
 	"How long ago I began."
@@ -308,6 +332,13 @@ H2Stream >> readInto: aByteArray startingAt: anInteger count: count [
 	^ self
 		  whenReceived: [ receiveQueue isNotEmpty or: [ isRemoteEnded ] ]
 		  do: [ self takeInto: aByteArray startingAt: anInteger count: (count min: receiveQueue size) ]
+]
+
+{ #category : 'accessing' }
+H2Stream >> readSize [
+	"The bytes of the body that somebody has read."
+
+	^ connection lock critical: [ receivedSize - receiveQueue size ]
 ]
 
 { #category : 'frames' }
@@ -426,6 +457,13 @@ H2Stream >> stateName [
 		  ifFalse: [ 'open' ]
 ]
 
+{ #category : 'receiving' }
+H2Stream >> stopReading [
+	"Nobody needs the rest of the body."
+
+	
+]
+
 { #category : 'private' }
 H2Stream >> takeInto: aByteArray startingAt: anInteger count: count [
 
@@ -451,6 +489,13 @@ H2Stream >> trailers [
 	"The headers that came after the body, an H2Trailers. nil when there are none, or not yet."
 
 	^ trailers
+]
+
+{ #category : 'sending' }
+H2Stream >> trailersToSend: aBlock [
+	"What comes after the body that a Zinc entity writes: the block answers associations, such as { 'x-checksum' -> sum asString }. It runs once the body is written."
+
+	trailersBlock := aBlock
 ]
 
 { #category : 'accessing' }

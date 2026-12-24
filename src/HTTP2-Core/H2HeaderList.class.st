@@ -49,6 +49,21 @@ H2HeaderList >> addPseudoHeader: aHeader [
 	pseudoHeaders at: aHeader name put: aHeader value
 ]
 
+{ #category : 'converting' }
+H2HeaderList >> asZnHeaders [
+	"Zinc keeps one of several equal values of a header."
+
+	| headers cookies |
+	headers := ZnHeaders new.
+	cookies := OrderedCollection new.
+	fields do: [ :each |
+			each name = 'cookie'
+				ifTrue: [ cookies add: each value ]
+				ifFalse: [ headers at: each name add: each value ] ].
+	cookies ifNotEmpty: [ headers at: 'Cookie' put: (self joinCookies: cookies) ].
+	^ headers
+]
+
 { #category : 'accessing' }
 H2HeaderList >> at: aName ifAbsent: aBlock [
 	"The first value of a header."
@@ -76,11 +91,12 @@ H2HeaderList >> checkField: aHeader [
 
 { #category : 'checking' }
 H2HeaderList >> checkValue: aString [
-	"No end of a line inside, and no space at an end (RFC 9113, 8.2.1)."
+	"Bytes, no end of a line inside, and no space at an end (RFC 9113, 8.2.1)."
 
 	aString ifEmpty: [ ^ self ].
 	(aString anySatisfy: [ :each | #( 0 10 13 ) includes: each asInteger ]) ifTrue: [
 		self signalMalformed: 'A header value has a character that is not allowed' ].
+	aString isWideString ifTrue: [ self signalMalformed: 'A header value has a character that is more than one byte' ].
 	((self isBlank: aString first) or: [ self isBlank: aString last ]) ifTrue: [
 		self signalMalformed: 'A header value starts or ends with a space' ]
 ]
@@ -141,6 +157,13 @@ H2HeaderList >> isName: aString [
 					  | code |
 					  code := each asInteger.
 					  code > 32 and: [ code < 127 and: [ code ~= 58 and: [ (code between: 65 and: 90) not ] ] ] ] ]
+]
+
+{ #category : 'converting' }
+H2HeaderList >> joinCookies: aCollection [
+	"HTTP/2 can send each cookie as a header of its own (RFC 9113, 8.2.3)."
+
+	^ String streamContents: [ :stream | aCollection do: [ :each | stream << each ] separatedBy: [ stream << '; ' ] ]
 ]
 
 { #category : 'private' }

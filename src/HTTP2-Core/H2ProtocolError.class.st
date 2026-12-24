@@ -25,3 +25,11 @@ H2ProtocolError >> code: anInteger [
 
 	code := anInteger
 ]
+
+{ #category : 'signaling' }
+H2ProtocolError >> signalAgain [
+
+	^ self class new
+		  code: code;
+		  signal: messageText
+]

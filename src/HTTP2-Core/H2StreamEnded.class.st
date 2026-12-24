@@ -68,6 +68,13 @@ H2StreamEnded >> isUnprocessed [
 	^ isUnprocessed
 ]
 
+{ #category : 'testing' }
+H2StreamEnded >> mayBeRepeated [
+	"Whether the same request can have a better end on another connection."
+
+	^ code ~= H2ErrorCode http11Required
+]
+
 { #category : 'signaling' }
 H2StreamEnded >> signalAgain [
 	"One end can be told to several processes, and an exception is signaled once. So each of them gets a copy."

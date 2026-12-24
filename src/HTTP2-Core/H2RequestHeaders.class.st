@@ -21,6 +21,19 @@ H2RequestHeaders class >> pseudoHeaderNames [
 	^ #( ':method' ':scheme' ':authority' ':path' )
 ]
 
+{ #category : 'converting' }
+H2RequestHeaders >> asZnRequest [
+	"Without its body. Signals an error of Zinc when Zinc does not know the method, or cannot read the path."
+
+	| headers |
+	headers := self asZnHeaders.
+	headers at: 'Host' put: self authority.
+	^ ZnRequest new
+		  requestLine: (ZnRequestLine method: self method uri: self path);
+		  headers: headers;
+		  yourself
+]
+
 { #category : 'accessing' }
 H2RequestHeaders >> authority [
 	"The host with its port. An intermediary that comes from HTTP/1.1 can have kept the Host header instead."

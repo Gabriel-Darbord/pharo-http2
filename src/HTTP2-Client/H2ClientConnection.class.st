@@ -15,7 +15,9 @@ Class {
 	#superclass : 'H2Connection',
 	#instVars : [
 		'nextId',
-		'unopened'
+		'unopened',
+		'refused',
+		'answeredCount'
 	],
 	#category : 'HTTP2-Client',
 	#package : 'HTTP2-Client'
@@ -25,6 +27,13 @@ Class {
 H2ClientConnection class >> sideName [
 
 	^ 'client'
+]
+
+{ #category : 'accessing' }
+H2ClientConnection >> answeredCount [
+	"How many requests have got at least the headers of their answer."
+
+	^ answeredCount
 ]
 
 { #category : 'frames' }
@@ -43,6 +52,12 @@ H2ClientConnection >> checkTimes [
 	lock critical: [ unopened copy do: [ :each | each checkTimes ] ]
 ]
 
+{ #category : 'streams' }
+H2ClientConnection >> countAnswer [
+
+	answeredCount := answeredCount + 1
+]
+
 { #category : 'ending' }
 H2ClientConnection >> endIfDrained [
 
@@ -51,9 +66,19 @@ H2ClientConnection >> endIfDrained [
 
 { #category : 'streams' }
 H2ClientConnection >> endStreamsBecause: aFailure [
+	"When the server never spoke HTTP/2, those that wait must learn it too."
 
-	self takeNoMore.
+	isEstablished
+		ifTrue: [ self takeNoMore ]
+		ifFalse: [ self takeNoMoreBecause: aFailure ].
 	super endStreamsBecause: aFailure
+]
+
+{ #category : 'testing' }
+H2ClientConnection >> hasFailedToStart [
+	"Whether I ended before the server said that it speaks HTTP/2."
+
+	^ isEstablished not and: [ failure isNotNil ]
 ]
 
 { #category : 'initialization' }
@@ -61,7 +86,9 @@ H2ClientConnection >> initialize [
 
 	super initialize.
 	nextId := 1.
-	unopened := OrderedCollection new
+	answeredCount := 0.
+	unopened := OrderedCollection new.
+	refused := OrderedCollection new
 ]
 
 { #category : 'testing' }
@@ -89,22 +116,22 @@ H2ClientConnection >> maximumStreams [
 
 { #category : 'streams' }
 H2ClientConnection >> newStream [
-	"Signals H2StreamEnded when I take no more streams."
+	"It gets its number and its place among the others once it has headers. Signals H2StreamEnded when I take no more streams."
 
-	| stream |
-	stream := H2ClientStream on: self.
-	lock critical: [
-			isDraining ifFalse: [
-					unopened addLast: stream.
-					self openStreams.
-					^ stream ] ].
-	^ (H2StreamEnded unprocessedCode: H2ErrorCode refusedStream text: 'The connection takes no more requests') signal
+	isDraining ifTrue: [ ^ self noMoreStreams signal ].
+	^ H2ClientStream on: self
 ]
 
 { #category : 'streams' }
 H2ClientConnection >> newStreamFor: streamId [
 
 	H2ConnectionError protocolError: 'A server cannot open a stream'
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> noMoreStreams [
+
+	^ H2StreamEnded unprocessedCode: H2ErrorCode refusedStream text: 'The connection takes no more requests'
 ]
 
 { #category : 'streams' }
@@ -147,6 +174,7 @@ H2ClientConnection >> receiveGoAway: aFrame [
 	reason := H2StreamEnded unprocessedCode: aFrame code text: 'The server ends the connection: ' , aFrame detail.
 	streams values do: [ :each |
 			each id > aFrame lastStreamId ifTrue: [
+					refused add: each.
 					each failWith: reason.
 					self streamIsOver: each ignoring: true ] ].
 	super receiveGoAway: aFrame
@@ -157,6 +185,19 @@ H2ClientConnection >> receiveSettings: aFrame [
 
 	super receiveSettings: aFrame.
 	self openStreams
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> streamHasHeaders: aStream [
+	"A server ends the connection when the headers of a stream come after those of a higher number (RFC 9113, 5.1.1). So the streams get their numbers in the order of their headers."
+
+	lock critical: [
+			aStream isClosed ifTrue: [ ^ self ].
+			isDraining ifTrue: [
+					refused add: aStream.
+					^ aStream failWith: self noMoreStreams ].
+			unopened addLast: aStream.
+			self openStreams ]
 ]
 
 { #category : 'streams' }
@@ -171,12 +212,30 @@ H2ClientConnection >> streamIsOver: aStream ignoring: aBoolean [
 H2ClientConnection >> takeNoMore [
 	"The streams that wait have to go to another connection."
 
-	| refused |
+	self takeNoMoreBecause:
+		(H2StreamEnded code: H2ErrorCode refusedStream text: 'The server takes no more requests on this connection')
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> takeNoMoreBecause: aFailure [
+
+	| waiting |
 	isDraining := true.
-	refused := unopened.
+	waiting := unopened.
 	unopened := OrderedCollection new.
-	refused do: [ :each |
-		each failWith: (H2StreamEnded code: H2ErrorCode refusedStream text: 'The server takes no more requests on this connection') ]
+	refused addAll: waiting.
+	waiting do: [ :each | each failWith: aFailure ]
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> takeRefusedStreams [
+	"Those that failed because the server ends the connection, and that it did nothing with. Whoever asks first gets them."
+
+	| result |
+	^ lock critical: [
+			  result := refused.
+			  refused := OrderedCollection new.
+			  result ]
 ]
 
 { #category : 'accessing' }

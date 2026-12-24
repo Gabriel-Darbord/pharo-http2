@@ -236,6 +236,21 @@ H2ClientConnectionTest >> testManyProcesses [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testNumbersFollowTheHeaders [
+	"The stream that was made first sends its headers last."
+
+	| first second |
+	self connect: #(  ).
+	first := connection newStream.
+	second := self get.
+	first sendHeaders: self requestHeaders endStream: true.
+	self assert: second id equals: 1.
+	self assert: first id equals: 3.
+	self assert: (peer next: H2HeadersFrame) streamId equals: 1.
+	self assert: (peer next: H2HeadersFrame) streamId equals: 3
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testProcessesEnd [
 
 	| before |

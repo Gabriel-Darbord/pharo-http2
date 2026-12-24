@@ -13,7 +13,8 @@ Class {
 	#superclass : 'H2Stream',
 	#instVars : [
 		'answer',
-		'isBodyless'
+		'isBodyless',
+		'exchange'
 	],
 	#category : 'HTTP2-Client',
 	#package : 'HTTP2-Client'
@@ -37,6 +38,19 @@ H2ClientStream >> beBodyless [
 H2ClientStream >> checkDataAllowed [
 
 	answer ifNil: [ H2StreamError protocolError: 'A body came before its headers' streamId: id ]
+]
+
+{ #category : 'accessing' }
+H2ClientStream >> exchange [
+	"The H2Exchange that I carry, or nil."
+
+	^ exchange
+]
+
+{ #category : 'accessing' }
+H2ClientStream >> exchange: anH2Exchange [
+
+	exchange := anH2Exchange
 ]
 
 { #category : 'frames' }
@@ -71,6 +85,7 @@ H2ClientStream >> receiveHeaders: headers endStream: aBoolean [
 	list isInterim ifTrue: [ ^ self receiveInterimEndingStream: aBoolean ].
 	answer := list.
 	expectedSize := self sizeIn: list.
+	connection countAnswer.
 	changed signalAll.
 	aBoolean ifTrue: [ self endRemote ]
 ]
@@ -82,6 +97,13 @@ H2ClientStream >> receiveInterimEndingStream: aBoolean [
 	connection countNuisance
 ]
 
+{ #category : 'sending' }
+H2ClientStream >> sendHeaders: headers endStream: aBoolean [
+
+	super sendHeaders: headers endStream: aBoolean.
+	connection streamHasHeaders: self
+]
+
 { #category : 'frames' }
 H2ClientStream >> sizeIn: aHeaderList [
 	"These answers have no body, whatever they say (RFC 9110, 6.4.1)."
@@ -89,4 +111,10 @@ H2ClientStream >> sizeIn: aHeaderList [
 	^ (isBodyless or: [ #( 204 304 ) includes: aHeaderList status ])
 		  ifTrue: [ 0 ]
 		  ifFalse: [ aHeaderList contentLength ]
+]
+
+{ #category : 'receiving' }
+H2ClientStream >> stopReading [
+
+	self cancel
 ]

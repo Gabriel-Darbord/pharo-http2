@@ -12,3 +12,10 @@ Class {
 	#package : 'HTTP2-Core',
 	#tag : 'Errors'
 }
+
+{ #category : 'signaling' }
+H2Error >> signalAgain [
+	"An error can be told to several processes, and an exception is signaled once. So each of them gets a copy."
+
+	^ self class signal: messageText
+]

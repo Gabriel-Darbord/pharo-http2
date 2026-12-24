@@ -14,3 +14,10 @@ Class {
 	#package : 'HTTP2-Core',
 	#tag : 'Errors'
 }
+
+{ #category : 'testing' }
+H2Timeout >> mayBeRepeated [
+	"The time is over."
+
+	^ false
+]
