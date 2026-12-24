@@ -314,12 +314,12 @@ H2Connection >> fillBufferOrEnd [
 
 { #category : 'running' }
 H2Connection >> finish [
-	"The last frames get a short time to go out. When the other side has said that it leaves, it needs no reason from me, and two that wait for each other's end would only lose time."
+	"The last frames get a short time to go out. Two sides that end at the same moment would wait for each other, so the one that knows that the other side leaves does not wait long."
 
 	writerDone waitTimeoutMilliseconds: 2000.
 	[
 		isPeerLeaving
-			ifTrue: [ transport destroy ]
+			ifTrue: [ transport closeSoon ]
 			ifFalse: [ transport close ] ] ensure: [
 			lock critical: [
 					isEnding ifFalse: [ self endStreamsBecause: (H2StreamEnded code: H2ErrorCode cancel text: 'The connection was closed') ].

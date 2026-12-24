@@ -20,6 +20,13 @@ H2Transport >> close [
 	self subclassResponsibility
 ]
 
+{ #category : 'closing' }
+H2Transport >> closeSoon [
+	"The other side has said that it leaves, so it needs less time for my last bytes."
+
+	self close
+]
+
 { #category : 'accessing' }
 H2Transport >> description [
 	"What protects the bytes, for people."

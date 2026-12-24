@@ -44,7 +44,7 @@ H2ServerLimits >> maximumBodyBytes [
 
 { #category : 'accessing' }
 H2ServerLimits >> maximumBodyBytes: anInteger [
-	"Counts for a server that starts after it."
+	"Counts at once, also for a server that runs."
 
 	maximumBodyBytes := anInteger
 ]

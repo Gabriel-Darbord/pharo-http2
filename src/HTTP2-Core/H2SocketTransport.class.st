@@ -63,15 +63,34 @@ H2SocketTransport class >> on: aSocket [
 	^ self basicNew initializeSocket: aSocket
 ]
 
+{ #category : 'accessing' }
+H2SocketTransport class >> shortLingerMilliseconds [
+	"The same for another side that has said that it leaves. What it sent before must not break the connection either."
+
+	^ 50
+]
+
 { #category : 'closing' }
 H2SocketTransport >> close [
+
+	self closeWithin: self class lingerMilliseconds
+]
+
+{ #category : 'closing' }
+H2SocketTransport >> closeSoon [
+
+	self closeWithin: self class shortLingerMilliseconds
+]
+
+{ #category : 'closing' }
+H2SocketTransport >> closeWithin: milliseconds [
 	"When a socket closes with bytes that nobody has read, the system tells the other side that the connection is broken, and the last bytes that we sent can be lost. So I read for a short time what still comes, until the other side closes too."
 
 	| start rest |
 	start := Time millisecondClockValue.
 	rest := ByteArray new: 4096.
-	[ self isOpen and: [ (Time millisecondsSince: start) < self class lingerMilliseconds ] ] whileTrue: [
-		(self receiveInto: rest startingAt: 1) = 0 ifTrue: [ self waitForInput: 50 ] ].
+	[ self isOpen and: [ (Time millisecondsSince: start) < milliseconds ] ] whileTrue: [
+		(self receiveInto: rest startingAt: 1) = 0 ifTrue: [ self waitForInput: 10 ] ].
 	self destroy
 ]
 
