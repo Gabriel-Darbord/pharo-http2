@@ -1,0 +1,52 @@
+"
+I let one process in at a time, as a Mutex does. The process that is in can enter again.
+
+	| lock |
+	lock := H2Lock new.
+	lock critical: [ 3 + 4 ]
+
+A process that waits for me holds nothing, so a time limit can stop it at any moment. A Mutex does not allow that: a wait that #valueWithin:onTimeout: stops gives back a turn that it never had, and from then on two processes can be in.
+
+The owner says who is in, and only the owner takes it away. The semaphore only wakes those who wait, and each of them looks again. So a signal too many does no harm.
+"
+Class {
+	#name : 'H2Lock',
+	#superclass : 'Object',
+	#instVars : [
+		'owner',
+		'released'
+	],
+	#category : 'HTTP2-Core-Support',
+	#package : 'HTTP2-Core',
+	#tag : 'Support'
+}
+
+{ #category : 'mutual exclusion' }
+H2Lock >> critical: aBlock [
+	"Answers the value of the block. Processes change only at a message that is really sent or at the end of a loop, and ifNil: and == are none. So nobody comes between finding no owner and becoming it, nor between finding another owner and the wait.
+	One that is stopped can have used up the signal that was to wake somebody, so it wakes the next one too."
+
+	| process |
+	process := Processor activeProcess.
+	owner == process ifTrue: [ ^ aBlock value ].
+	^ [
+		  [
+			  owner ifNil: [ owner := process ].
+			  owner == process ] whileFalse: [ released wait ].
+		  aBlock value ] ensure: [
+			  owner == process ifTrue: [ owner := nil ].
+			  released isEmpty ifFalse: [ released signal ] ]
+]
+
+{ #category : 'initialization' }
+H2Lock >> initialize [
+
+	super initialize.
+	released := Semaphore new
+]
+
+{ #category : 'testing' }
+H2Lock >> isHeldByActiveProcess [
+
+	^ owner == Processor activeProcess
+]

@@ -27,11 +27,17 @@ BaselineOfHTTP2 >> baseline: spec [
 	spec for: #common do: [
 			spec
 				package: 'HTTP2-HPACK';
+				package: 'HTTP2-Core' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
+				package: 'HTTP2-Client' with: [ spec requires: #( 'HTTP2-Core' ) ];
+				package: 'HTTP2-Server' with: [ spec requires: #( 'HTTP2-Core' ) ];
 				package: 'HTTP2-HPACK-Tests' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
-				package: 'HTTP2-Checks' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
-				group: 'default' with: #( 'hpack' );
+				package: 'HTTP2-Tests' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
+				package: 'HTTP2-Checks' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
+				group: 'default' with: #( 'client' 'server' );
 				group: 'hpack' with: #( 'HTTP2-HPACK' );
-				group: 'tests' with: #( 'default' 'HTTP2-HPACK-Tests' );
+				group: 'client' with: #( 'HTTP2-Client' );
+				group: 'server' with: #( 'HTTP2-Server' );
+				group: 'tests' with: #( 'default' 'HTTP2-HPACK-Tests' 'HTTP2-Tests' );
 				group: 'checks' with: #( 'default' 'HTTP2-Checks' );
 				group: 'all' with: #( 'default' 'tests' 'checks' ) ]
 ]

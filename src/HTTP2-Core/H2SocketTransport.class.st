@@ -1,0 +1,186 @@
+"
+I carry the bytes of a connection over TCP, without TLS.
+
+	H2SocketTransport connectTo: 'localhost' port: 8080 within: 10
+
+The virtual machine keeps one wait for each socket, the last one (aioHandle in its sources). A process that waits to write is then never told that it can, once another process has looked for bytes to read. In the same way a write that finds no room takes the place of the wait of the process that reads. So the one that waits to write tries again every few milliseconds, and each time wakes the one that reads, so that it asks again too. This only happens while the other side does not read.
+"
+Class {
+	#name : 'H2SocketTransport',
+	#superclass : 'H2Transport',
+	#instVars : [
+		'socket'
+	],
+	#category : 'HTTP2-Core-Transport',
+	#package : 'HTTP2-Core',
+	#tag : 'Transport'
+}
+
+{ #category : 'private' }
+H2SocketTransport class >> addressOf: hostName within: seconds [
+	"An unknown name can also come back as nil, which fails in Pharo."
+
+	^ [ NetNameResolver addressForName: hostName timeout: (seconds ceiling max: 1) ]
+		  on: Error
+		  do: [ H2TransportError signal: 'No address was found for ' , hostName ]
+]
+
+{ #category : 'instance creation' }
+H2SocketTransport class >> connectTo: hostName port: port within: seconds [
+	"Signals H2TransportError when there is no connection after this time."
+
+	| socket address |
+	address := self addressOf: hostName within: seconds.
+	socket := Socket newTCP.
+	[ socket connectTo: address port: port waitForConnectionFor: seconds ]
+		on: Error
+		do: [ :error |
+				socket destroy.
+				H2TransportError signal: ('Cannot connect to {1}:{2}. {3}' format: {
+							 hostName.
+							 port.
+							 error messageText }) ].
+	^ self on: socket
+]
+
+{ #category : 'accessing' }
+H2SocketTransport class >> lingerMilliseconds [
+	"How long the last bytes have to reach the other side."
+
+	^ 1000
+]
+
+{ #category : 'accessing' }
+H2SocketTransport class >> millisecondsBetweenAttempts [
+
+	^ 5
+]
+
+{ #category : 'instance creation' }
+H2SocketTransport class >> on: aSocket [
+	"The socket is connected. It belongs to me from now on."
+
+	^ self basicNew initializeSocket: aSocket
+]
+
+{ #category : 'closing' }
+H2SocketTransport >> close [
+	"When a socket closes with bytes that nobody has read, the system tells the other side that the connection is broken, and the last bytes that we sent can be lost. So I read for a short time what still comes, until the other side closes too."
+
+	| start rest |
+	start := Time millisecondClockValue.
+	rest := ByteArray new: 4096.
+	[ self isOpen and: [ (Time millisecondsSince: start) < self class lingerMilliseconds ] ] whileTrue: [
+		(self receiveInto: rest startingAt: 1) = 0 ifTrue: [ self waitForInput: 50 ] ].
+	self destroy
+]
+
+{ #category : 'closing' }
+H2SocketTransport >> destroy [
+
+	socket destroy
+]
+
+{ #category : 'private' }
+H2SocketTransport >> ifBroken: brokenBlock do: aBlock [
+	"Another process can destroy the socket at any moment, which makes its primitives fail."
+
+	^ aBlock
+		  on: NetworkError , SocketError , PrimitiveFailed
+		  do: [ brokenBlock value ]
+]
+
+{ #category : 'initialization' }
+H2SocketTransport >> initializeSocket: aSocket [
+	"Small writes go out at once too. Without the option, the system holds a small write back until the other side has confirmed the one before (Nagle's algorithm), and Linux can take 40 ms to confirm."
+
+	self initialize.
+	socket := aSocket.
+	self ifBroken: [ ] do: [ socket setOption: 'TCP_NODELAY' value: true ]
+]
+
+{ #category : 'testing' }
+H2SocketTransport >> isOpen [
+
+	^ socket isConnected
+]
+
+{ #category : 'accessing' }
+H2SocketTransport >> peerAddress [
+
+	^ self ifBroken: [ nil ] do: [ socket remoteAddress ifNotNil: [ :address | NetNameResolver stringFromAddress: address ] ]
+]
+
+{ #category : 'receiving' }
+H2SocketTransport >> receiveInto: aByteArray startingAt: anInteger [
+
+	^ self ifBroken: [ 0 ] do: [
+			  socket dataAvailable
+				  ifTrue: [
+						  socket
+							  primSocket: socket socketHandle
+							  receiveDataInto: aByteArray
+							  startingAt: anInteger
+							  count: aByteArray size - anInteger + 1 ]
+				  ifFalse: [ 0 ] ]
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> send: aByteArray count: count within: seconds [
+
+	| start sent |
+	start := Time millisecondClockValue.
+	sent := 0.
+	[ sent < count ] whileTrue: [
+			| taken |
+			taken := self sendNow: aByteArray startingAt: sent + 1 count: count - sent.
+			sent := sent + taken.
+			taken = 0 ifTrue: [
+					(Time millisecondsSince: start) > (seconds * 1000) ifTrue: [
+						H2TransportError signal: ('The other side has taken nothing for {1} s' format: { seconds }) ].
+					self waitForRoom ] ]
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> sendNow: aByteArray startingAt: anInteger count: count [
+	"Does not wait. Answers how many bytes were taken, 0 when there is no room."
+
+	^ self ifBroken: [ self signalClosed ] do: [
+			  socket isConnected ifFalse: [ self signalClosed ].
+			  socket
+				  primSocket: socket socketHandle
+				  sendData: aByteArray
+				  startIndex: anInteger
+				  count: count ]
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> signalClosed [
+
+	H2TransportError signal: 'The other side has closed the connection'
+]
+
+{ #category : 'receiving' }
+H2SocketTransport >> waitForInput: milliseconds [
+
+	| reading |
+	reading := socket readSemaphore ifNil: [ ^ self ].
+	self ifBroken: [ ] do: [
+			socket dataAvailable ifTrue: [ ^ self ].
+			socket isConnected ifFalse: [ ^ self ] ].
+	reading waitTimeoutMilliseconds: milliseconds
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> waitForRoom [
+	"See my comment for the reader."
+
+	self wakeReader.
+	socket writeSemaphore ifNotNil: [ :semaphore | semaphore waitTimeoutMilliseconds: self class millisecondsBetweenAttempts ]
+]
+
+{ #category : 'receiving' }
+H2SocketTransport >> wakeReader [
+
+	socket readSemaphore ifNotNil: [ :semaphore | semaphore signal ]
+]

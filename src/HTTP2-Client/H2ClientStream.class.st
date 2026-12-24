@@ -1,0 +1,92 @@
+"
+I am a stream seen by the client: I send a request, and get its answer.
+
+	stream := connection newStream.
+	stream sendHeaders: request headers endStream: true.
+	stream answer status
+
+- answer: the H2ResponseHeaders. The interim answers before them, those from 100 to 199, are dropped;
+- isBodyless: the request was HEAD, so that a content-length says nothing about my body.
+"
+Class {
+	#name : 'H2ClientStream',
+	#superclass : 'H2Stream',
+	#instVars : [
+		'answer',
+		'isBodyless'
+	],
+	#category : 'HTTP2-Client',
+	#package : 'HTTP2-Client'
+}
+
+{ #category : 'receiving' }
+H2ClientStream >> answer [
+	"The H2ResponseHeaders. Waits for them, and signals H2StreamEnded when they do not come."
+
+	^ self whenReceived: [ answer isNotNil ] do: [ answer ]
+]
+
+{ #category : 'accessing' }
+H2ClientStream >> beBodyless [
+	"The request is HEAD."
+
+	isBodyless := true
+]
+
+{ #category : 'frames' }
+H2ClientStream >> checkDataAllowed [
+
+	answer ifNil: [ H2StreamError protocolError: 'A body came before its headers' streamId: id ]
+]
+
+{ #category : 'frames' }
+H2ClientStream >> failWith: aFailure [
+	"The server has surely done nothing with a request that it did not get."
+
+	super failWith: (isOpened
+			 ifTrue: [ aFailure ]
+			 ifFalse: [ aFailure asUnprocessed ])
+]
+
+{ #category : 'testing' }
+H2ClientStream >> hasAnswer [
+
+	^ answer isNotNil
+]
+
+{ #category : 'initialization' }
+H2ClientStream >> initialize [
+
+	super initialize.
+	isBodyless := false
+]
+
+{ #category : 'frames' }
+H2ClientStream >> receiveHeaders: headers endStream: aBoolean [
+
+	| list |
+	answer ifNotNil: [ ^ self receiveTrailers: headers endStream: aBoolean ].
+	list := H2ResponseHeaders from: headers.
+	self progress.
+	list isInterim ifTrue: [ ^ self receiveInterimEndingStream: aBoolean ].
+	answer := list.
+	expectedSize := self sizeIn: list.
+	changed signalAll.
+	aBoolean ifTrue: [ self endRemote ]
+]
+
+{ #category : 'frames' }
+H2ClientStream >> receiveInterimEndingStream: aBoolean [
+
+	aBoolean ifTrue: [ H2StreamError protocolError: 'An answer with a status below 200 cannot be the last' streamId: id ].
+	connection countNuisance
+]
+
+{ #category : 'frames' }
+H2ClientStream >> sizeIn: aHeaderList [
+	"These answers have no body, whatever they say (RFC 9110, 6.4.1)."
+
+	^ (isBodyless or: [ #( 204 304 ) includes: aHeaderList status ])
+		  ifTrue: [ 0 ]
+		  ifFalse: [ aHeaderList contentLength ]
+]

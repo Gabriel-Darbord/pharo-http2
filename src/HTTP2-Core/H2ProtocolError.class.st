@@ -1,0 +1,27 @@
+"
+I say that the other side has broken a rule of HTTP/2, or has reached a limit. My code is the one of H2ErrorCode that the other side is told.
+
+My subclasses say what ends: H2ConnectionError the connection, H2StreamError one stream of it.
+"
+Class {
+	#name : 'H2ProtocolError',
+	#superclass : 'H2Error',
+	#instVars : [
+		'code'
+	],
+	#category : 'HTTP2-Core-Errors',
+	#package : 'HTTP2-Core',
+	#tag : 'Errors'
+}
+
+{ #category : 'accessing' }
+H2ProtocolError >> code [
+
+	^ code
+]
+
+{ #category : 'accessing' }
+H2ProtocolError >> code: anInteger [
+
+	code := anInteger
+]
