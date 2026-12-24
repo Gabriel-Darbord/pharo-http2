@@ -58,7 +58,7 @@ H2Transport >> isSecure [
 H2Transport >> peerAddress [
 	"The address of the other side as a String, or nil when it is not known."
 
-	^ nil
+	^ self remoteAddress ifNotNil: [ :address | NetNameResolver stringFromAddress: address ]
 ]
 
 { #category : 'opening' }
@@ -73,6 +73,13 @@ H2Transport >> receiveInto: aByteArray startingAt: anInteger [
 	"Answers how many bytes were there. Never waits."
 
 	self subclassResponsibility
+]
+
+{ #category : 'accessing' }
+H2Transport >> remoteAddress [
+	"The address of the other side as Pharo and Zinc have it, or nil when it is not known. I know it even when I am closed."
+
+	^ nil
 ]
 
 { #category : 'sending' }

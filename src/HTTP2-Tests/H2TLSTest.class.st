@@ -44,7 +44,6 @@ H2TLSTest >> serveWith: aServerTLSSettings [
 	server ifNotNil: [ server stopNow ].
 	server := H2Server on: 0.
 	server
-		loggingOff;
 		bindingAddress: NetNameResolver loopBackAddress;
 		tlsSettings: aServerTLSSettings;
 		onRequest: [ :request | ZnResponse ok: (request entity ifNil: [ ZnEntity text: request uri pathPrintString ]) ];
@@ -210,6 +209,22 @@ H2TLSTest >> testTellsThatTheConnectionWasCut [
 	started waitTimeoutSeconds: 5.
 	server stopNow.
 	self should: [ exchange value ] raise: H2Error
+]
+
+{ #category : 'tests' }
+H2TLSTest >> testZincLogEvents [
+	"Zinc logs a connection from its beginning to its end, unless one turns that off. Its events are made to be printed."
+
+	| texts |
+	texts := OrderedCollection new.
+	ZnLogEvent announcer when: ZnServerLogEvent do: [ :event | texts add: event printString ] for: self.
+	[
+		client get: '/'.
+		client close.
+		self waitUntil: [ texts anySatisfy: [ :text | text endsWith: 'Connection Closed 127.0.0.1' ] ] ] ensure: [
+		ZnLogEvent announcer unsubscribe: self ].
+	#( 'Connection Accepted 127.0.0.1' 'Request Read' 'Response Written' 'GET /' ) do: [ :each |
+		self assert: (texts anySatisfy: [ :text | text includesSubstring: each ]) ]
 ]
 
 { #category : 'helpers' }

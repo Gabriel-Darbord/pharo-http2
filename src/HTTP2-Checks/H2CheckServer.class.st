@@ -37,9 +37,10 @@ H2CheckServer class >> certificate: aFileName key: otherFileName [
 
 { #category : 'running' }
 H2CheckServer class >> runWithCertificate: aFileName key: otherFileName [
-	"Does not return: the program that started this image ends it."
+	"Does not return: the program that started this image ends it. The log events of Zinc are printed for nobody, for a stranger must not make that fail either."
 
 	| server |
+	ZnLogEvent announcer when: ZnServerLogEvent do: [ :event | event printString ] for: self.
 	server := (self certificate: aFileName key: otherFileName) start.
 	Stdio stdout
 		<< server portsText;
@@ -160,7 +161,6 @@ H2CheckServer >> initializeCertificate: aFileName key: otherFileName [
 				limits: self newLimits ].
 	self servers do: [ :each |
 			each
-				loggingOff;
 				bindingAddress: NetNameResolver loopBackAddress;
 				delegate: self ]
 ]

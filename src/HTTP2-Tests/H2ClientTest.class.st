@@ -370,7 +370,7 @@ H2ClientTest >> testServerSpeaksHTTP11 [
 			peer sendBytes: 'HTTP/1.1 400 Bad Request' asByteArray ].
 	self
 		should: [ client get: '/' ]
-		raise: H2StreamEnded
+		raise: H2NotSupported
 		whoseDescriptionIncludes: 'HTTP/1.1'
 		description: 'says why'.
 	self assert: peers size equals: 1

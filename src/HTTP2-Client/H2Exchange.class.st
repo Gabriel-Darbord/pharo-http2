@@ -199,8 +199,9 @@ H2Exchange >> recoverFrom: anError on: aStream [
 	(self mayFallBackAfter: anError) ifTrue: [
 			aStream connection isEstablished ifFalse: [ client beWithoutHTTP2 ].
 			^ self fallBackToZinc ].
-	(self mayRepeat: aStream) ifFalse: [ anError pass ].
-	self repeatAllOn: aStream
+	(self mayRepeat: aStream) ifTrue: [ ^ self repeatAllOn: aStream ].
+	aStream connection signalNotSupportedAfter: anError.
+	anError pass
 ]
 
 { #category : 'private' }

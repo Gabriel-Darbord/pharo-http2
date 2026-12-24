@@ -143,9 +143,24 @@ def damage(data, rng):
 # --- Clients
 
 
+async def open_connection(port):
+    """More clients than the system keeps in its queue can come before the server takes the first
+    one. macOS then refuses the others, and Linux lets them wait."""
+    for _ in range(50):
+        try:
+            return await asyncio.open_connection(HOST, port)
+        except ConnectionError:
+            open_connection.refused += 1
+            await asyncio.sleep(0.1)
+    raise ConnectionError("The server takes no more connections")
+
+
+open_connection.refused = 0
+
+
 async def talk(port, data, rng):
     """Sends it, in one piece or two, then reads until the server ends or says nothing more."""
-    reader, writer = await asyncio.open_connection(HOST, port)
+    reader, writer = await open_connection(port)
     try:
         cut = rng.randrange(len(data) + 1) if rng.random() < 0.3 else len(data)
         writer.write(data[:cut])
@@ -181,7 +196,7 @@ async def talk_tls(port, data, rng):
     context.set_alpn_protocols(["h2"])
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing)
-    reader, writer = await asyncio.open_connection(HOST, port)
+    reader, writer = await open_connection(port)
     bad_flight, flight, is_connected = rng.randrange(3), 0, False
     try:
         while True:
@@ -234,7 +249,8 @@ async def open_all(plain, secure, count, process, seed):
     after = await quiet_state(plain)
     print(
         f"{count} connections with errors: the server ended {ended} of them, the others were still correct enough. "
-        f"Now {describe(before, after)}; at most {peak} MB resident"
+        f"Now {describe(before, after)}; at most {peak} MB resident. "
+        f"The system refused {open_connection.refused} at first, for want of room in its queue"
     )
     check_quiet(before, after)
 
@@ -426,10 +442,10 @@ async def attack(port, frames, reads=True, seconds=30):
             if count % 50 == 0:
                 await asyncio.wait_for(writer.drain(), 30)
                 await asyncio.sleep(0)
-        if reading:
-            await asyncio.wait([reading], timeout=5)
     except ConnectionError:
         pass
+    if reading:
+        await asyncio.wait([reading], timeout=5)
     has_ended = reading is None or reading.done()
     if reading and reading.done():
         reading.exception()  # A reset is an end too.

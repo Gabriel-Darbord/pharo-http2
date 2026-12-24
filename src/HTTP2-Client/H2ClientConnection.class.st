@@ -188,6 +188,13 @@ H2ClientConnection >> receiveSettings: aFrame [
 	self openStreams
 ]
 
+{ #category : 'ending' }
+H2ClientConnection >> signalNotSupportedAfter: aFailure [
+	"Does nothing when the server speaks HTTP/2, or when something else went wrong. A server can also want HTTP/1.1 for one request only."
+
+	(self hasFailedToStart and: [ aFailure needsHTTP11 ]) ifTrue: [ H2NotSupported signalFor: aFailure messageText ]
+]
+
 { #category : 'streams' }
 H2ClientConnection >> streamHasHeaders: aStream [
 	"A server ends the connection when the headers of a stream come after those of a higher number (RFC 9113, 5.1.1). So the streams get their numbers in the order of their headers."

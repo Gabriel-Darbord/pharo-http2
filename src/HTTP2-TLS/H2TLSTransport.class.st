@@ -152,12 +152,6 @@ H2TLSTransport >> isSecure [
 	^ true
 ]
 
-{ #category : 'accessing' }
-H2TLSTransport >> peerAddress [
-
-	^ transport peerAddress
-]
-
 { #category : 'opening' }
 H2TLSTransport >> prepare [
 	"One step of the handshake. Waiting makes sense only when this answers false."
@@ -189,6 +183,12 @@ H2TLSTransport >> receiveInto: aByteArray startingAt: anInteger [
 			  (read = 0 and: [ self receive ]) ifTrue: [ read := self decryptInto: aByteArray startingAt: anInteger ].
 			  self sendWithoutWaiting.
 			  read ]
+]
+
+{ #category : 'accessing' }
+H2TLSTransport >> remoteAddress [
+
+	^ transport remoteAddress
 ]
 
 { #category : 'sending' }

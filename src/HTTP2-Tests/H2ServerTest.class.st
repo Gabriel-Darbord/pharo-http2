@@ -45,7 +45,6 @@ H2ServerTest >> setUp [
 	peers := OrderedCollection new.
 	server := H2Server on: 0.
 	server
-		loggingOff;
 		bindingAddress: NetNameResolver loopBackAddress;
 		onRequest: [ :request | ZnResponse ok: (ZnEntity text: request uri pathPrintString) ].
 	self startServer
@@ -466,7 +465,6 @@ H2ServerTest >> testZincDelegate [
 	| zinc |
 	server delegate: ZnDefaultServerDelegate new.
 	zinc := (ZnServer on: 0)
-		        loggingOff;
 		        bindingAddress: NetNameResolver loopBackAddress;
 		        start;
 		        yourself.

@@ -267,7 +267,10 @@ H2Client >> newStream [
 			current := self openConnection.
 			[ ^ current newStream ]
 				on: H2StreamEnded
-				do: [ :error | current hasFailedToStart ifTrue: [ current failure signalAgain ] ] ].
+				do: [ :error |
+						current hasFailedToStart ifTrue: [
+								current signalNotSupportedAfter: current failure.
+								current failure signalAgain ] ] ].
 	^ (H2StreamEnded unprocessedCode: H2ErrorCode refusedStream text: 'The server ends each connection at once') signal
 ]
 

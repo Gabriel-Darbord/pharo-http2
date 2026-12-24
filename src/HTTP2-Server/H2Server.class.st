@@ -137,6 +137,17 @@ H2Server >> log: aFrameLog [
 	self connections do: [ :each | each log: aFrameLog ]
 ]
 
+{ #category : 'connections' }
+H2Server >> logConnectionClosed: aTransport [
+	"Zinc cannot print this event without an address."
+
+	logLevel < 3 ifTrue: [ ^ self ].
+	aTransport remoteAddress ifNotNil: [ :address |
+			(self newLogEvent: ZnServerConnectionClosedEvent)
+				address: address;
+				emit ]
+]
+
 { #category : 'starting and stopping' }
 H2Server >> makeRoomForSockets [
 	"A socket takes three of the semaphores that the VM can signal, and the VM has room for 256 of them at first. Pharo makes room 20 at a time, hence the last number."

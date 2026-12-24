@@ -120,9 +120,9 @@ H2ZincFallbackTest >> testServerWithoutTLS [
 
 	self serveWith: nil.
 	self should: [ client get: '/' ] raise: H2Error.
-	client := (H2Client to: 'http://localhost:' , server port printString)
-		          fallBackToZinc;
-		          yourself.
+	client := H2Client to: 'http://localhost:' , server port printString.
+	2 timesRepeat: [ self should: [ client get: '/' ] raise: H2NotSupported ].
+	client fallBackToZinc.
 	self assert: (client get: '/a') contents equals: 'GET /a'.
 	self assert: (client get: '/b') contents equals: 'GET /b'
 ]

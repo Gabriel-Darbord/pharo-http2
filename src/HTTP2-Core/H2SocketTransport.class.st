@@ -9,7 +9,8 @@ Class {
 	#name : 'H2SocketTransport',
 	#superclass : 'H2Transport',
 	#instVars : [
-		'socket'
+		'socket',
+		'remoteAddress'
 	],
 	#category : 'HTTP2-Core-Transport',
 	#package : 'HTTP2-Core',
@@ -111,23 +112,19 @@ H2SocketTransport >> ifBroken: brokenBlock do: aBlock [
 
 { #category : 'initialization' }
 H2SocketTransport >> initializeSocket: aSocket [
-	"Small writes go out at once too. Without the option, the system holds a small write back until the other side has confirmed the one before (Nagle's algorithm), and Linux can take 40 ms to confirm."
+	"Small writes go out at once too. Without the option, the system holds a small write back until the other side has confirmed the one before (Nagle's algorithm), and Linux can take 40 ms to confirm. The address of the other side is only known while the socket is open."
 
 	self initialize.
 	socket := aSocket.
-	self ifBroken: [ ] do: [ socket setOption: 'TCP_NODELAY' value: true ]
+	self ifBroken: [ ] do: [
+			remoteAddress := socket remoteAddress.
+			socket setOption: 'TCP_NODELAY' value: true ]
 ]
 
 { #category : 'testing' }
 H2SocketTransport >> isOpen [
 
 	^ socket isConnected
-]
-
-{ #category : 'accessing' }
-H2SocketTransport >> peerAddress [
-
-	^ self ifBroken: [ nil ] do: [ socket remoteAddress ifNotNil: [ :address | NetNameResolver stringFromAddress: address ] ]
 ]
 
 { #category : 'receiving' }
@@ -142,6 +139,12 @@ H2SocketTransport >> receiveInto: aByteArray startingAt: anInteger [
 							  startingAt: anInteger
 							  count: aByteArray size - anInteger + 1 ]
 				  ifFalse: [ 0 ] ]
+]
+
+{ #category : 'accessing' }
+H2SocketTransport >> remoteAddress [
+
+	^ remoteAddress
 ]
 
 { #category : 'sending' }
@@ -187,12 +190,6 @@ H2SocketTransport >> sendNow: aByteArray startingAt: anInteger count: count [
 H2SocketTransport >> signalClosed [
 
 	H2TransportError signal: 'The other side has closed the connection'
-]
-
-{ #category : 'accessing' }
-H2SocketTransport >> socket [
-
-	^ socket
 ]
 
 { #category : 'receiving' }

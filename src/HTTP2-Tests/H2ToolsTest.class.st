@@ -29,7 +29,6 @@ H2ToolsTest >> setUp [
 	super setUp.
 	server := H2Server on: 0.
 	server
-		loggingOff;
 		bindingAddress: NetNameResolver loopBackAddress;
 		onRequest: [ :request | ZnResponse ok: (ZnEntity text: 'Hello') ];
 		start.
