@@ -168,10 +168,13 @@ H2Server >> onRequest: aBlock [
 
 { #category : 'request handling' }
 H2Server >> readRequest: aStream timing: aTiming [
+	"The variable is for the Zinc of Pharo 13 and 14. The one of Pharo 15 looks at the options of its server."
 
 	| request start |
 	start := Time millisecondClockValue.
-	request := self withMaximumNumberOfDictionaryEntriesDo: [ self withDefaultCharacterEncoderDo: [ self requestFrom: aStream ] ].
+	request := ZnMaximumNumberOfDictionaryEntries
+		           value: self maximumNumberOfDictionaryEntries
+		           during: [ self withDefaultCharacterEncoderDo: [ self requestFrom: aStream ] ].
 	aTiming requestDuration: (self logRequestRead: request started: start).
 	^ request
 ]
@@ -346,18 +349,26 @@ H2Server >> transportOn: aSocket [
 ]
 
 { #category : 'request handling' }
+H2Server >> write: aZnResponse on: aStream [
+	"An answer to HEAD never has a body, an error does not either."
+
+	aStream request method = 'HEAD' ifTrue: [ aZnResponse clearEntity ].
+	(self writerFor: aZnResponse) writeOn: aStream
+]
+
+{ #category : 'request handling' }
 H2Server >> writeResponse: aZnResponse on: aStream timing: aTiming [
 	"Headers that break a rule are found before the first byte goes out."
 
 	| start |
 	start := Time millisecondClockValue.
 	self withDefaultCharacterEncoderDo: [
-			[ (self writerFor: aZnResponse) writeOn: aStream ]
+			[ self write: aZnResponse on: aStream ]
 				on: H2MalformedMessage
 				do: [ :error |
 						aStream isAnswered ifTrue: [ error pass ].
 						self logServerHandlerError: error.
-						(H2MessageWriter response: (ZnResponse serverError: 'The answer breaks a rule of HTTP')) writeOn: aStream ] ].
+						self write: (ZnResponse serverError: 'The answer breaks a rule of HTTP') on: aStream ] ].
 	aTiming responseDuration: (self logResponseWritten: aZnResponse started: start)
 ]
 

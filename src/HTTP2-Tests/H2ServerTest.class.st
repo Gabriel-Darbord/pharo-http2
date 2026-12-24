@@ -185,6 +185,19 @@ H2ServerTest >> testManyClients [
 	self assert: results equals: expected
 ]
 
+{ #category : 'tests' }
+H2ServerTest >> testManyHeaders [
+	"An option of ZnServer. The answer to HEAD has no body, also when it is an error."
+
+	server maximumNumberOfDictionaryEntries: 20.
+	#( #GET #HEAD ) do: [ :method |
+			| request |
+			request := client request: method path: '/'.
+			1 to: 30 do: [ :each | request headers at: 'X-' , each asString put: 'yes' ].
+			self assert: (client execute: request) code equals: 400 ].
+	self assert: (client get: '/') code equals: 200
+]
+
 { #category : 'tests - limits' }
 H2ServerTest >> testMaximumConnections [
 

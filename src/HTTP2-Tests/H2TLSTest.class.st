@@ -207,7 +207,7 @@ H2TLSTest >> testTellsThatTheConnectionWasCut [
 			started signal.
 			(Delay forSeconds: 5) wait ].
 	exchange := client postAsync: '/' contents: 'x'.
-	started wait: 5 seconds.
+	started waitTimeoutSeconds: 5.
 	server stopNow.
 	self should: [ exchange value ] raise: H2Error
 ]

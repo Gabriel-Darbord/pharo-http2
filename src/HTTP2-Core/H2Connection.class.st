@@ -238,10 +238,14 @@ H2Connection >> endBecause: aFailure saying: aBlock [
 
 { #category : 'running' }
 H2Connection >> endForInternalError: anError [
-	"A mistake of this library. The other side does not learn more."
+	"A mistake of this library. The other side does not learn more. The Transcript gets the place but not the description, in which there can be a header."
 
 	self endWithCode: H2ErrorCode internalError text: 'Internal error'.
-	anError traceCr: anError description
+	Transcript
+		show: ('HTTP/2 connection ended, {1} in {2}' format: {
+						 anError class name.
+						 anError signalerContext method });
+		cr
 ]
 
 { #category : 'ending' }
