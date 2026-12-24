@@ -51,8 +51,9 @@ How long it can take:
 `stallSeconds` is long for a reason. The system keeps hundreds of kilobytes on their way to
 a slow reader. It can take nothing more from the server for a minute, although the other
 side reads all the time. For the same reason the answer to a PING gets `stallSeconds` when
-much was sent before it. A client that reads slowly without a pause keeps its connection as
-long as it likes.
+much was sent before it. So a client that reads 10 KB in each second keeps its connection.
+One that reads less than about 4 KB in each second can still look like one that has gone.
+Raise `stallSeconds` when you have such clients.
 
 Only for a server, in `H2ServerLimits`:
 
