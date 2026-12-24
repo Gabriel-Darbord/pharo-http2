@@ -1,0 +1,172 @@
+"
+I am a connection seen by the server. Each request runs in a process of its own, so a slow one does not hold up the others.
+
+What handles the requests is my server. It gets #handleStream: in the new process, and #connectionIsOver: once at the end.
+
+A request that the client has cancelled still runs until its handler is done. So it counts for the limit of streams too: else a client could start any number of handlers by opening streams and resetting them at once (CVE-2023-44487).
+
+To end gently I first say that I will end, with a GOAWAY that refuses nothing, and a PING. When the answer to the PING has come, all requests that the client had sent before it knew are here. Then a second GOAWAY says which one is the last (RFC 9113, 6.8).
+
+- budget: the bytes that the bodies of my requests hold, an H2Budget;
+- runningCount: how many handlers run;
+- lastCallAt: when the first GOAWAY was sent;
+- isRefusing: the second one was sent.
+"
+Class {
+	#name : 'H2ServerConnection',
+	#superclass : 'H2Connection',
+	#instVars : [
+		'server',
+		'runningCount',
+		'lastCallAt',
+		'isRefusing',
+		'budget'
+	],
+	#category : 'HTTP2-Server',
+	#package : 'HTTP2-Server'
+}
+
+{ #category : 'accessing' }
+H2ServerConnection class >> lastCallPayload [
+	"The 8 bytes of the PING that belongs to the first GOAWAY."
+
+	^ #[ 108 97 115 116 99 97 108 108 ]
+]
+
+{ #category : 'accessing' }
+H2ServerConnection class >> sideName [
+
+	^ 'server'
+]
+
+{ #category : 'accessing' }
+H2ServerConnection >> budget [
+	"The bytes that the bodies of my requests hold, or are to hold."
+
+	^ budget
+]
+
+{ #category : 'times' }
+H2ServerConnection >> checkTimes [
+	"The client has one second to answer the PING."
+
+	super checkTimes.
+	lock critical: [ (self is: lastCallAt olderThan: 1) ifTrue: [ self refuseNewStreams ] ]
+]
+
+{ #category : 'ending' }
+H2ServerConnection >> drain [
+
+	lock critical: [
+			isDraining ifTrue: [ ^ self ].
+			isDraining := true.
+			lastCallAt := Time millisecondClockValue.
+			self send: (H2GoAwayFrame lastStreamId: H2Settings largestWindowSize code: H2ErrorCode noError text: '').
+			self send: (H2PingFrame payload: self class lastCallPayload) ]
+]
+
+{ #category : 'ending' }
+H2ServerConnection >> endIfDrained [
+
+	isRefusing ifTrue: [ super endIfDrained ]
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> handle: aStream [
+
+	[ server handleStream: aStream ] ensure: [
+			aStream releaseRoom.
+			lock critical: [ runningCount := runningCount - 1 ] ]
+]
+
+{ #category : 'initialization' }
+H2ServerConnection >> initialize [
+
+	super initialize.
+	budget := H2Budget new.
+	runningCount := 0.
+	isRefusing := false
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> isIdle: anInteger [
+
+	^ (anInteger even or: [ anInteger > lastRemoteStreamId ]) and: [ (closedStreams includes: anInteger) not ]
+]
+
+{ #category : 'running' }
+H2ServerConnection >> isOverNow [
+
+	server connectionIsOver: self
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> newStreamFor: streamId [
+	"RFC 9113, 5.1.1 and 5.1.2"
+
+	| stream |
+	streamId even ifTrue: [ H2ConnectionError protocolError: 'A client opens streams with odd numbers' ].
+	streamId > lastRemoteStreamId ifFalse: [
+		H2ConnectionError protocolError: 'The number of a new stream is lower than the last one' ].
+	isRefusing ifTrue: [
+			closedStreams remember: streamId window: self initialReceiveWindow.
+			^ nil ].
+	lastRemoteStreamId := streamId.
+	(streams size max: runningCount) >= limits maximumStreams ifTrue: [
+		H2StreamError signalCode: H2ErrorCode refusedStream text: 'Too many streams' streamId: streamId ].
+	stream := H2ServerStream on: self.
+	self open: stream as: streamId.
+	^ stream
+]
+
+{ #category : 'running' }
+H2ServerConnection >> readPreface [
+
+	reader skipPreface: self class preface
+]
+
+{ #category : 'frames' }
+H2ServerConnection >> receiveGoAway: aFrame [
+	"The client asks nothing more, and gets the answers that it waits for."
+
+	isRefusing := true.
+	super receiveGoAway: aFrame
+]
+
+{ #category : 'frames' }
+H2ServerConnection >> receivePingAcknowledgment: aFrame [
+
+	(isDraining and: [ aFrame payload = self class lastCallPayload ]) ifTrue: [ self refuseNewStreams ]
+]
+
+{ #category : 'ending' }
+H2ServerConnection >> refuseNewStreams [
+	"Every request that the client could send before it knew is here."
+
+	isRefusing ifTrue: [ ^ self ].
+	isRefusing := true.
+	self send: (H2GoAwayFrame lastStreamId: lastRemoteStreamId code: H2ErrorCode noError text: '').
+	self endIfDrained
+]
+
+{ #category : 'accessing' }
+H2ServerConnection >> runningCount [
+
+	^ runningCount
+]
+
+{ #category : 'accessing' }
+H2ServerConnection >> server: anObject [
+
+	server := anObject
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> startHandlerOf: aStream [
+	"The lock is held."
+
+	(server makeRoomFor: aStream) ifFalse: [
+		H2StreamError signalCode: H2ErrorCode refusedStream text: 'The requests hold too many bytes' streamId: aStream id ].
+	runningCount := runningCount + 1.
+	self fork: [ self handle: aStream ] at: server handlerPriority named: 'request'
+]
