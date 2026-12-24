@@ -258,7 +258,7 @@ H2Connection >> endStream: streamId because: aStreamError [
 	streams
 		at: streamId
 		ifPresent: [ :stream | ^ self reset: stream because: (H2StreamEnded code: aStreamError code text: aStreamError messageText) ].
-	closedStreams remember: streamId ignoring: true.
+	closedStreams remember: streamId window: self initialReceiveWindow.
 	self send: (H2ResetFrame streamId: streamId code: aStreamError code)
 ]
 
@@ -608,7 +608,7 @@ H2Connection >> receiveData: aFrame [
 	self giveConnectionCredit.
 	(aFrame bytes isEmpty and: [ aFrame isEndOfStream not ]) ifTrue: [ self countNuisance ].
 	stream := self streamAt: aFrame streamId.
-	stream ifNil: [ self checkIgnored: aFrame streamId ] ifNotNil: [ stream receiveData: aFrame ]
+	stream ifNil: [ self receiveLateData: aFrame ] ifNotNil: [ stream receiveData: aFrame ]
 ]
 
 { #category : 'frames' }
@@ -632,6 +632,16 @@ H2Connection >> receiveHeaders: aFrame [
 	[ stream receiveHeaders: aFrame headers endStream: aFrame isEndOfStream ]
 		on: H2MalformedMessage
 		do: [ :error | H2StreamError protocolError: error messageText streamId: aFrame streamId ]
+]
+
+{ #category : 'receiving' }
+H2Connection >> receiveLateData: aFrame [
+	"The stream is over. After our reset, the other side cannot send more than its window had left. The oldest streams are forgotten."
+
+	self checkIgnored: aFrame streamId.
+	(closedStreams includes: aFrame streamId) ifFalse: [ ^ self countNuisance ].
+	(closedStreams take: aFrame payloadSize from: aFrame streamId) ifFalse: [
+		H2ConnectionError signalCode: H2ErrorCode flowControlError text: 'DATA does not fit in the window of a stream that was reset' ]
 ]
 
 { #category : 'running' }
@@ -667,6 +677,7 @@ H2Connection >> receivePingAcknowledgment: aFrame [
 H2Connection >> receivePriority: aFrame [
 	"RFC 9113, 5.3.2: the priorities mean nothing any more."
 
+	self countNuisance.
 	aFrame dependsOnItself ifTrue: [ H2StreamError protocolError: 'A stream depends on itself' streamId: aFrame streamId ]
 ]
 
@@ -692,18 +703,20 @@ H2Connection >> receiveSettings: aFrame [
 H2Connection >> receiveSettingsAcknowledgment [
 	"From now on the other side knows my windows."
 
-	| before |
+	| growth |
 	isAcknowledged ifTrue: [ ^ self countNuisance ].
-	before := self initialReceiveWindow.
+	growth := self initialReceiveWindow negated.
 	isAcknowledged := true.
-	streams do: [ :each | each growReceiveWindow: self initialReceiveWindow - before ]
+	growth := growth + self initialReceiveWindow.
+	streams do: [ :each | each growReceiveWindow: growth ].
+	closedStreams growWindows: growth
 ]
 
 { #category : 'frames' }
 H2Connection >> receiveUnknown: aFrame [
 	"RFC 9113, 4.1"
 
-	
+	self countNuisance
 ]
 
 { #category : 'accessing' }
@@ -833,7 +846,9 @@ H2Connection >> streamForHeaders: aFrame [
 
 	^ streams at: aFrame streamId ifAbsent: [
 			  (closedStreams includes: aFrame streamId) ifTrue: [
-					  self checkIgnored: aFrame streamId.
+					  self
+						  checkIgnored: aFrame streamId;
+						  countNuisance.
 					  ^ nil ].
 			  self newStreamFor: aFrame streamId ]
 ]
@@ -844,7 +859,7 @@ H2Connection >> streamIsOver: aStream ignoring: aBoolean [
 
 	streams removeKey: aStream id ifAbsent: [ ^ self ].
 	waitingStreams remove: aStream ifAbsent: [ ].
-	closedStreams remember: aStream id ignoring: aBoolean.
+	closedStreams remember: aStream id window: (aBoolean ifTrue: [ aStream receiveWindow ]).
 	streamsAt := Time millisecondClockValue.
 	self endIfDrained
 ]

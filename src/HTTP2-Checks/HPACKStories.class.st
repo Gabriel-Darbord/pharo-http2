@@ -1,5 +1,5 @@
 "
-I run the cases of hpack-test-case (https://github.com/http2jp/hpack-test-case), header blocks written by several other programs. checks/hpack.sh downloads them and runs me.
+I run the cases of hpack-test-case (https://github.com/http2jp/hpack-test-case), header blocks written by several other programs. checks/run.sh downloads them and runs me.
 
 	(HPACKStories in: '/tmp/hpack-test-case' asFileReference) checkDecoder
 
@@ -15,8 +15,9 @@ Class {
 		'caseCount',
 		'failures'
 	],
-	#category : 'HTTP2-Checks',
-	#package : 'HTTP2-Checks'
+	#category : 'HTTP2-Checks-HPACK',
+	#package : 'HTTP2-Checks',
+	#tag : 'HPACK'
 }
 
 { #category : 'instance creation' }
@@ -55,13 +56,17 @@ HPACKStories >> changeTableSizeOf: anEncoder in: aDictionary to: anInteger [
 
 { #category : 'running' }
 HPACKStories >> checkDecoder [
-	"Read the blocks of every program and compare their headers. Answers what a reader wants to know."
+	"Read the blocks of every program and compare their headers. Answers how many there were, or signals an Error when one gave other headers."
 
 	self writers do: [ :writer | self storiesOf: writer do: [ :file | self checkStory: file ] ].
-	^ '{1} cases of {2} programs, {3} failures' format: {
+	(caseCount > 0 and: [ failures isEmpty ]) ifFalse: [
+			self error: ('{1} of {2} cases failed, the first ones are {3}' format: {
+						 failures size.
+						 caseCount.
+						 (', ' join: (failures first: (10 min: failures size))) }) ].
+	^ '{1} cases of {2} programs, 0 failures' format: {
 			  caseCount.
-			  self writers size.
-			  failures size }
+			  self writers size }
 ]
 
 { #category : 'private' }

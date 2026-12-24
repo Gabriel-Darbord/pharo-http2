@@ -99,7 +99,7 @@ H2ServerConnection >> newStreamFor: streamId [
 	streamId > lastRemoteStreamId ifFalse: [
 		H2ConnectionError protocolError: 'The number of a new stream is lower than the last one' ].
 	isRefusing ifTrue: [
-			closedStreams remember: streamId ignoring: true.
+			closedStreams remember: streamId window: self initialReceiveWindow.
 			^ nil ].
 	lastRemoteStreamId := streamId.
 	(streams size max: runningCount) >= limits maximumStreams ifTrue: [

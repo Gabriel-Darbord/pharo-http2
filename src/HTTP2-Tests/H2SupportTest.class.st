@@ -25,12 +25,28 @@ H2SupportTest >> testClosedStreamsForgetTheOldest [
 
 	| closed |
 	closed := H2ClosedStreams new.
-	closed remember: 1 ignoring: true.
+	closed remember: 1 window: 10.
 	self assert: (closed isIgnored: 1).
 	self deny: (closed isIgnored: 3).
-	3 to: closed capacity * 2 + 1 by: 2 do: [ :each | closed remember: each ignoring: false ].
+	3 to: closed capacity * 2 + 1 by: 2 do: [ :each | closed remember: each ].
 	self deny: (closed includes: 1).
-	self assert: (closed includes: 3)
+	self assert: (closed includes: 3).
+	self deny: (closed isIgnored: 3)
+]
+
+{ #category : 'tests' }
+H2SupportTest >> testClosedStreamsKeepTheirWindows [
+
+	| closed |
+	closed := H2ClosedStreams new.
+	closed
+		remember: 1;
+		remember: 3 window: 10.
+	self assert: (closed take: 10 from: 3).
+	self deny: (closed take: 1 from: 3).
+	closed growWindows: 5.
+	self assert: (closed take: 4 from: 3).
+	self deny: (closed isIgnored: 1)
 ]
 
 { #category : 'tests' }

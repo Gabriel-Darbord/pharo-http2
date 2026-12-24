@@ -1,0 +1,563 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["h2==4.4.1", "hpack==4.2.0"]
+# ///
+"""Strangers who do not follow the rules.
+
+    hostile.py clients PLAIN_PORT TLS_PORT COUNT PROCESS_ID [SEED]
+    hostile.py attacks PLAIN_PORT PROCESS_ID
+    hostile.py server [SEED]
+
+clients opens COUNT connections to an H2CheckServer. Each sends a correct conversation
+in which some bytes were changed, left out or added. One of ten does that to the bytes
+of TLS, the others below it. Then the server must still answer, and hold no
+connection, no stream and no process of those that have gone.
+
+attacks does what is known to have hurt other servers, one attack after the other. Each
+must end with the end of its connection. Only WINDOW_UPDATE frames may come without end:
+they cost the server no more than the client, and the others must be served meanwhile.
+
+server listens on a free port and says which. It gives each client an answer with the same
+kinds of errors, for H2HostileServers.
+
+PROCESS_ID is the one of the server, to watch its memory.
+"""
+
+import asyncio
+import json
+import random
+import ssl
+import struct
+import subprocess
+import sys
+import time
+
+import hpack
+import h2.errors
+
+import python_h2
+
+HOST = "127.0.0.1"
+PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+DATA, HEADERS, PRIORITY, RST_STREAM, SETTINGS, PUSH_PROMISE, PING, GOAWAY, WINDOW_UPDATE, CONTINUATION = range(10)
+END_STREAM = ACK = 1
+END_HEADERS = 4
+MEGABYTE = 1 << 20
+
+
+def frame(kind, flags=0, stream=0, payload=b""):
+    return struct.pack(">I", len(payload))[1:] + struct.pack(">BBI", kind, flags, stream) + payload
+
+
+def request(path, method="GET", more=()):
+    return hpack.Encoder().encode(
+        [(":method", method), (":scheme", "http"), (":authority", "localhost"), (":path", path), *more]
+    )
+
+
+# --- Conversations with errors
+
+
+def client_frames(rng):
+    """What a correct client could send, in frames."""
+    encoder = hpack.Encoder()
+    frames = [frame(SETTINGS, payload=struct.pack(">HIHI", 1, 4096, 4, rng.choice([0, 100, 65535, 1_000_000])))]
+    frames.append(frame(WINDOW_UPDATE, payload=struct.pack(">I", rng.randrange(1, 1 << 20))))
+    for index in range(rng.randrange(1, 6)):
+        stream = 2 * index + 1
+        path = rng.choice(["/", "/echo", "/bytes/1000", "/echo", "/slow"])
+        fields = [(f"x-{name}", python_h2.NOISE[name : name + 20].hex()) for name in range(rng.randrange(8))]
+        block = encoder.encode(
+            [(":method", "POST"), (":scheme", "http"), (":authority", "localhost"), (":path", path), *fields]
+        )
+        cut = rng.randrange(len(block))
+        if rng.random() < 0.3:
+            frames.append(frame(HEADERS, 0, stream, block[:cut]))
+            frames.append(frame(CONTINUATION, END_HEADERS, stream, block[cut:]))
+        else:
+            frames.append(frame(HEADERS, END_HEADERS, stream, block))
+        for _ in range(rng.randrange(4)):
+            frames.append(frame(DATA, 0, stream, python_h2.NOISE[: rng.randrange(3000)]))
+        if rng.random() < 0.3:
+            frames.append(frame(HEADERS, END_HEADERS | END_STREAM, stream, encoder.encode([("x-sum", "1")])))
+        else:
+            frames.append(frame(DATA, END_STREAM, stream, b"end"))
+        frames.append(
+            rng.choice(
+                [
+                    frame(PING, payload=b"12345678"),
+                    frame(PRIORITY, 0, stream, b"\0\0\0\0\x10"),
+                    frame(WINDOW_UPDATE, 0, stream, struct.pack(">I", 1000)),
+                    frame(RST_STREAM, 0, stream, struct.pack(">I", 8)),
+                    frame(SETTINGS, ACK),
+                    frame(200, 0, stream, b"unknown"),
+                ]
+            )
+        )
+    return frames
+
+
+def server_frames(rng):
+    """What a correct server could answer to one or two requests."""
+    encoder = hpack.Encoder()
+    frames = [frame(SETTINGS, payload=struct.pack(">HI", 3, 100)), frame(SETTINGS, ACK)]
+    for stream in (1, 3):
+        frames.append(frame(HEADERS, END_HEADERS, stream, encoder.encode([(":status", "200"), ("content-length", "5")])))
+        frames.append(frame(DATA, rng.choice([0, END_STREAM]), stream, b"Hello"))
+        frames.append(rng.choice([frame(PING, payload=b"12345678"), frame(HEADERS, 5, stream, encoder.encode([("x", "y")])), frame(GOAWAY, payload=bytes(8))]))
+    return frames
+
+
+def with_errors(frames, rng, start=b""):
+    """One to four of them."""
+    if rng.random() < 0.3:
+        first, second = rng.randrange(len(frames)), rng.randrange(len(frames))
+        if rng.random() < 0.5:
+            frames[first], frames[second] = frames[second], frames[first]
+        else:
+            frames.insert(first, frames[second])
+    data = bytearray(start + b"".join(frames))
+    for _ in range(rng.randrange(1, 4)):
+        damage(data, rng)
+    return bytes(data)
+
+
+def damage(data, rng):
+    if not data:
+        return
+    place = rng.randrange(len(data))
+    match rng.randrange(5):
+        case 0:
+            data[place] ^= 1 << rng.randrange(8)
+        case 1:
+            data[place] = rng.randrange(256)
+        case 2:
+            del data[place : place + rng.randrange(1, 20)]
+        case 3:
+            data[place:place] = rng.randbytes(rng.randrange(1, 20))
+        case 4:
+            del data[place:]
+
+
+# --- Clients
+
+
+async def talk(port, data, rng):
+    """Sends it, in one piece or two, then reads until the server ends or says nothing more."""
+    reader, writer = await asyncio.open_connection(HOST, port)
+    try:
+        cut = rng.randrange(len(data) + 1) if rng.random() < 0.3 else len(data)
+        writer.write(data[:cut])
+        await writer.drain()
+        if cut < len(data):
+            await asyncio.sleep(0.002)
+            writer.write(data[cut:])
+        return await read_all(reader)
+    except ConnectionError:
+        return b"", True
+    finally:
+        writer.transport.abort()
+
+
+async def read_all(reader, patience=0.05):
+    received = bytearray()
+    while True:
+        try:
+            piece = await asyncio.wait_for(reader.read(65536), patience)
+        except TimeoutError:
+            return bytes(received), False
+        except ConnectionError:
+            return bytes(received), True
+        if not piece:
+            return bytes(received), True
+        received += piece
+
+
+async def talk_tls(port, data, rng):
+    """The errors are in the bytes of TLS: in the handshake, or after it."""
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    context.set_alpn_protocols(["h2"])
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = context.wrap_bio(incoming, outgoing)
+    reader, writer = await asyncio.open_connection(HOST, port)
+    bad_flight, flight, is_connected = rng.randrange(3), 0, False
+    try:
+        while True:
+            try:
+                if not is_connected:
+                    tls.do_handshake()
+                    is_connected = True
+                    tls.write(data)
+                tls.read(65536)
+            except ssl.SSLWantReadError:
+                pass
+            if sent := bytearray(outgoing.read()):
+                if flight == bad_flight:
+                    damage(sent, rng)
+                flight += 1
+                writer.write(bytes(sent))
+                await writer.drain()
+            piece = await asyncio.wait_for(reader.read(65536), 0.05)
+            if not piece:
+                return b"", True
+            incoming.write(piece)
+    except TimeoutError:
+        return b"", False
+    except (ConnectionError, ssl.SSLError):
+        return b"", True
+    finally:
+        writer.transport.abort()
+
+
+async def open_all(plain, secure, count, process, seed):
+    rng = random.Random(seed)
+    before = await state(plain)
+    slots = asyncio.Semaphore(40)
+    ended = 0
+
+    async def one(own):
+        nonlocal ended
+        async with slots:
+            if own.random() < 0.1:
+                _, over = await talk_tls(secure, PREFACE + b"".join(client_frames(own)), own)
+            else:
+                received, over = await talk(plain, with_errors(client_frames(own), own, PREFACE), own)
+                over = over or end_code(received) is not None
+            ended += over
+
+    peak = 0
+    for start in range(0, count, 1000):
+        await asyncio.gather(*(one(random.Random(rng.random())) for _ in range(min(1000, count - start))))
+        peak = max(peak, resident_memory(process))
+    after = await quiet_state(plain)
+    print(
+        f"{count} connections with errors: the server ended {ended} of them, the others were still correct enough. "
+        f"Now {describe(before, after)}; at most {peak} MB resident"
+    )
+    check_quiet(before, after)
+
+
+async def state(port):
+    """What the server holds, without the connection that asks."""
+    peer, task = await python_h2.connect(port, None, random.Random(1), 65536)
+    stream = await python_h2.get(peer, "/state", "http")
+    peer.writer.close()
+    await task
+    result = json.loads(bytes(stream.body))
+    return result
+
+
+async def quiet_state(port):
+    """Ends that are still on their way get some seconds."""
+    for _ in range(40):
+        now = await state(port)
+        if now["connections"] <= 1:
+            break
+        await asyncio.sleep(0.5)
+    return now
+
+
+def describe(before, after):
+    return "{} connections, {} streams, {} processes beside the one that asks, {:+.1f} MB of objects".format(
+        after["connections"] - 1,
+        after["streams"] - 1,
+        after["processes"] - before["processes"],
+        (after["memory"] - before["memory"]) / MEGABYTE,
+    )
+
+
+def check_quiet(before, after):
+    assert after["connections"] == 1 and after["streams"] == 1, "connections or streams are left behind"
+    assert after["processes"] == before["processes"], "processes are left behind"
+    assert after["memory"] - before["memory"] < 20 * MEGABYTE, "memory is left behind"
+
+
+def resident_memory(process):
+    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(process)])) // 1024
+
+
+# --- Attacks
+
+BEGIN = PREFACE + frame(SETTINGS)
+OPEN_WINDOW = frame(WINDOW_UPDATE, payload=struct.pack(">I", 1 << 30))
+
+
+def odd_streams():
+    return range(1, 1 << 31, 2)
+
+
+def rapid_reset():
+    """CVE-2023-44487: a stream that is opened and reset at once."""
+    block = request("/slow")
+    yield BEGIN
+    for stream in odd_streams():
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, block) + frame(RST_STREAM, 0, stream, struct.pack(">I", 8))
+
+
+def made_you_reset():
+    """CVE-2025-8671: the client makes the server reset the streams."""
+    block = request("/slow")
+    yield BEGIN
+    for stream in odd_streams():
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, block) + frame(WINDOW_UPDATE, 0, stream, bytes(4))
+
+
+def endless_headers():
+    """CVE-2024-27316: headers that never end."""
+    yield BEGIN + frame(HEADERS, 0, 1, request("/"))
+    while True:
+        yield frame(CONTINUATION, 0, 1, hpack.Encoder().encode([("x-more", "y" * 4000)]))
+
+
+def endless_empty_headers():
+    yield BEGIN + frame(HEADERS, 0, 1, request("/"))
+    while True:
+        yield frame(CONTINUATION, 0, 1)
+
+
+def header_bomb():
+    """CVE-2016-6581: one byte for each copy of a large header."""
+    yield BEGIN
+    encoder = hpack.Encoder()
+    first = encoder.encode([(":method", "GET"), (":scheme", "http"), (":authority", "a"), (":path", "/"), ("x", "y" * 4000)])
+    for stream in odd_streams():
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, (first if stream == 1 else b"\x82\x86\x84") + b"\xbe" * 12000)
+
+
+def settings_flood():
+    """CVE-2019-9515"""
+    yield BEGIN
+    while True:
+        yield frame(SETTINGS)
+
+
+def ping_flood():
+    """CVE-2019-9512"""
+    yield BEGIN
+    while True:
+        yield frame(PING, payload=b"12345678")
+
+
+def empty_frames():
+    """CVE-2019-9518"""
+    yield BEGIN + frame(HEADERS, END_HEADERS, 1, request("/echo", "POST"))
+    while True:
+        yield frame(DATA, 0, 1)
+
+
+def priority_flood():
+    """CVE-2019-9513"""
+    yield BEGIN
+    while True:
+        for stream in range(1, 2000, 2):
+            yield frame(PRIORITY, 0, stream, struct.pack(">IB", 0, stream % 256))
+
+
+def window_flood():
+    yield BEGIN
+    while True:
+        yield frame(WINDOW_UPDATE, payload=struct.pack(">I", 1))
+
+
+def unknown_flood():
+    yield BEGIN
+    while True:
+        yield frame(200)
+
+
+def tiny_windows():
+    """CVE-2019-9511: a large answer in pieces of one byte."""
+    settings = frame(SETTINGS, payload=struct.pack(">HI", 4, 1))
+    yield PREFACE + settings
+    for stream in range(1, 100, 2):
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, request("/bytes/1000000"))
+    while True:
+        for stream in range(1, 100, 2):
+            yield frame(WINDOW_UPDATE, 0, stream, struct.pack(">I", 1))
+
+
+def unread_answers():
+    """CVE-2019-9517: large answers, open windows, and nobody who reads."""
+    yield PREFACE + frame(SETTINGS, payload=struct.pack(">HI", 4, (1 << 31) - 1)) + OPEN_WINDOW
+    for stream in range(1, 200, 2):
+        yield frame(HEADERS, END_HEADERS | END_STREAM, stream, request("/bytes/10000000"))
+
+
+def unfinished_requests():
+    """More streams than allowed, all of them without an end."""
+    block = request("/echo", "POST")
+    yield BEGIN
+    for stream in odd_streams():
+        yield frame(HEADERS, END_HEADERS, stream, block)
+
+
+def too_much_data():
+    """More than the windows allow."""
+    yield BEGIN + frame(HEADERS, END_HEADERS, 1, request("/echo", "POST"))
+    while True:
+        yield frame(DATA, 0, 1, bytes(16384))
+
+
+ENDING = [
+    rapid_reset, made_you_reset, endless_headers, endless_empty_headers, header_bomb, settings_flood, ping_flood,
+    empty_frames, priority_flood, unknown_flood, tiny_windows, unfinished_requests, too_much_data,
+]  # fmt: skip
+
+
+async def attack(port, frames, reads=True, seconds=30):
+    """Answers how many pieces went, whether the server has ended the connection, and with which error."""
+    reader, writer = await asyncio.open_connection(HOST, port)
+    received = bytearray()
+
+    async def read():
+        while piece := await reader.read(65536):
+            received.extend(piece)
+
+    reading = asyncio.create_task(read()) if reads else None
+    count, start = 0, time.monotonic()
+    try:
+        for each in frames:
+            if writer.is_closing() or reading and reading.done() or time.monotonic() - start > seconds:
+                break
+            writer.write(each)
+            count += 1
+            if count % 50 == 0:
+                await asyncio.wait_for(writer.drain(), 30)
+                await asyncio.sleep(0)
+        if reading:
+            await asyncio.wait([reading], timeout=5)
+    except ConnectionError:
+        pass
+    has_ended = reading is None or reading.done()
+    if reading and reading.done():
+        reading.exception()  # A reset is an end too.
+    return count, has_ended, end_code(received), writer
+
+
+def end_code(received):
+    """The error of the last GOAWAY."""
+    code, place = None, 0
+    while place + 9 <= len(received):
+        size = int.from_bytes(received[place : place + 3], "big")
+        if received[place + 3] == GOAWAY and place + 9 + 8 <= len(received):
+            code = h2.errors.ErrorCodes(int.from_bytes(received[place + 13 : place + 17], "big")).name
+        place += 9 + size
+    return code
+
+
+async def attack_all(port, process):
+    failures = []
+    for each in ENDING:
+        before = await quiet_state(port)
+        start = time.monotonic()
+        count, has_ended, code, writer = await attack(port, each())
+        seconds = time.monotonic() - start
+        answer = await asyncio.wait_for(state(port), 10)
+        writer.transport.abort()
+        after = await quiet_state(port)
+        name = each.__name__.replace("_", " ")
+        print(
+            f"{name}: {'ended' if has_ended else 'NOT ENDED'} with {code} after {count} pieces and {seconds:.1f} s, "
+            f"{(answer['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; {resident_memory(process)} MB resident",
+            flush=True,
+        )
+        if not has_ended:
+            failures.append(name)
+        check_quiet(before, after)
+    await attack_with_windows(port, process)
+    await attack_without_reading(port, process)
+    await attack_with_silence(port, process)
+    if failures:
+        sys.exit("The server did not end: " + ", ".join(failures))
+
+
+async def attack_with_windows(port, process):
+    before = await quiet_state(port)
+    running = asyncio.create_task(attack(port, window_flood(), seconds=5))
+    waits = []
+    while not running.done():
+        start = time.monotonic()
+        during = await asyncio.wait_for(state(port), 10)
+        waits.append(time.monotonic() - start)
+        await asyncio.sleep(0.1)
+    count, *_, writer = await running
+    writer.transport.abort()
+    print(
+        f"window flood: {count} frames in 5 s, {len(waits)} other connections served meanwhile, the slowest in "
+        f"{max(waits):.2f} s, {(during['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; "
+        f"{resident_memory(process)} MB resident",
+        flush=True,
+    )
+    check_quiet(before, await quiet_state(port))
+
+
+async def attack_without_reading(port, process):
+    before = await quiet_state(port)
+    attackers = [await attack(port, unread_answers(), reads=False) for _ in range(5)]
+    await asyncio.sleep(2)
+    during = await asyncio.wait_for(state(port), 10)
+    print(
+        f"unread answers: 5 connections ask for 100 times 10 MB each and read nothing, "
+        f"{(during['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; {resident_memory(process)} MB resident",
+        flush=True,
+    )
+    for *_, writer in attackers:
+        writer.transport.abort()
+    check_quiet(before, await quiet_state(port))
+
+
+async def attack_with_silence(port, process):
+    """Connections that say nothing, or stop in the middle of the first frame."""
+    before = await quiet_state(port)
+    connections = []
+    for index in range(300):
+        connections.append(await asyncio.open_connection(HOST, port))
+        connections[-1][1].write((PREFACE + frame(SETTINGS))[: index % 30])
+        await asyncio.sleep(0.001)  # More at once than the system lets wait would be refused there.
+    start = time.monotonic()
+    during = await state(port)
+    await asyncio.gather(*(asyncio.wait_for(read_all(reader, 30), 30) for reader, _ in connections))
+    print(
+        f"silence: 300 connections ended after {time.monotonic() - start:.1f} s, "
+        f"{(during['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; {resident_memory(process)} MB resident"
+    )
+    for _, writer in connections:
+        writer.transport.abort()
+    check_quiet(before, await quiet_state(port))
+
+
+# --- A server
+
+
+async def serve(seed):
+    seeds = random.Random(seed)
+
+    async def connected(reader, writer):
+        rng = random.Random(seeds.random())
+        try:
+            await reader.read(65536)
+            writer.write(with_errors(server_frames(rng), rng))
+            await writer.drain()
+            if rng.random() < 0.5:
+                await read_all(reader)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(connected, HOST, 0)
+    print(f"listening plain={server.sockets[0].getsockname()[1]}", flush=True)
+    await asyncio.Event().wait()
+
+
+if __name__ == "__main__":
+    command, *arguments = sys.argv[1], *map(int, sys.argv[2:])
+    match command:
+        case "clients":
+            asyncio.run(open_all(*arguments[:4], arguments[4] if len(arguments) > 4 else 1))
+        case "attacks":
+            asyncio.run(attack_all(*arguments))
+        case "server":
+            asyncio.run(serve(arguments[0] if arguments else 1))

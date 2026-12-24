@@ -137,6 +137,28 @@ H2Server >> log: aFrameLog [
 	self connections do: [ :each | each log: aFrameLog ]
 ]
 
+{ #category : 'starting and stopping' }
+H2Server >> makeRoomForSockets [
+	"A socket takes three of the semaphores that the VM can signal, and the VM has room for 256 of them at first. Pharo makes room 20 at a time, hence the last number."
+
+	| count |
+	count := (Smalltalk externalObjects count: [ :each | each isNotNil ]) + (limits maximumConnections + 1 * 3) + 20.
+	Smalltalk vm maxExternalSemaphores ifNotNil: [ :size |
+		size < count ifTrue: [ Smalltalk vm maxExternalSemaphoresSilently: (count min: 65535) ] ]
+]
+
+{ #category : 'request handling' }
+H2Server >> noteFailureOf: aSocket because: anError [
+	"The rest of the image holds so many sockets that this one finds no room. Pharo makes some in the background, and the client waits."
+
+	{
+		aSocket semaphore.
+		aSocket readSemaphore.
+		aSocket writeSemaphore } do: [ :each | each ifNotNil: [ Smalltalk unregisterExternalObject: each ] ].
+	self logServerReadError: anError.
+	(Delay forMilliseconds: 100) wait
+]
+
 { #category : 'accessing' }
 H2Server >> onRequest: aBlock [
 	"The block gets a ZnRequest and answers a ZnResponse. The same as #onRequestRespond:."
@@ -250,7 +272,9 @@ H2Server >> serveConnectionsOn: listeningSocket [
 	| socket |
 	listeningSocket waitForConnectionFor: self acceptWaitTimeout ifClosed: [ ^ self ] ifTimedOut: [ ^ self noteAcceptWaitTimedOut ].
 	socket := Socket basicNew.
-	socket acceptFrom: listeningSocket.
+	[ socket acceptFrom: listeningSocket ]
+		on: Error
+		do: [ :error | ^ self noteFailureOf: socket because: error ].
 	socket isValid ifFalse: [ ^ self ].
 	self logConnectionAccepted: socket.
 	self serve: socket
@@ -261,6 +285,7 @@ H2Server >> start [
 	"A wrong certificate is told here, and not to the first client."
 
 	tlsSettings ifNotNil: [ tlsSettings context ].
+	self makeRoomForSockets.
 	super start
 ]
 

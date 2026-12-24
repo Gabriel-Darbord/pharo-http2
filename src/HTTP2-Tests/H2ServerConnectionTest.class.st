@@ -303,6 +303,17 @@ H2ServerConnectionTest >> testEmptyFrames [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testEndlessDataAfterOurReset [
+	"The other side may not know of the reset yet, but its window was not larger than this."
+
+	self serve: [ :stream | stream cancel ].
+	self post: 1.
+	self assertReset: H2ErrorCode cancel on: 1.
+	17 timesRepeat: [ peer sendData: (ByteArray new: 16384) on: 1 endStream: false ].
+	self assertGoAway: H2ErrorCode flowControlError
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testEndlessHeadersCount [
 	"CVE-2024-27316"
 
@@ -486,6 +497,19 @@ H2ServerConnectionTest >> testMalformedRequestEndsItsStream [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testManyHeadersAfterOurReset [
+
+	limits
+		nuisances: 20;
+		nuisancesPerSecond: 0.
+	self serve: [ :stream | stream cancel ].
+	self post: 1.
+	self assertReset: H2ErrorCode cancel on: 1.
+	20 timesRepeat: [ peer sendHeaders: #(  ) on: 1 endStream: false ].
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testManyPings [
 	"CVE-2019-9512"
 
@@ -494,6 +518,39 @@ H2ServerConnectionTest >> testManyPings [
 		nuisancesPerSecond: 0.
 	self serveHello.
 	20 timesRepeat: [ peer send: (H2PingFrame payload: #[ 1 2 3 4 5 6 7 8 ]) ].
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testManyPriorities [
+	"CVE-2019-9513"
+
+	limits
+		nuisances: 20;
+		nuisancesPerSecond: 0.
+	self serveHello.
+	20 timesRepeat: [
+			peer
+				sendType: 2
+				flags: 0
+				stream: 1
+				payload: #[ 0 0 0 3 16 ] ].
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testManyUnknownFrames [
+
+	limits
+		nuisances: 20;
+		nuisancesPerSecond: 0.
+	self serveHello.
+	20 timesRepeat: [
+			peer
+				sendType: 42
+				flags: 0
+				stream: 0
+				payload: #[ 1 ] ].
 	self assertGoAway: H2ErrorCode enhanceYourCalm
 ]
 

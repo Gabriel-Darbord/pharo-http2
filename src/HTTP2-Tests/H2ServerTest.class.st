@@ -276,6 +276,13 @@ H2ServerTest >> testRoomForBodiesOfUnknownLength [
 	self assert: (client get: '/') isSuccess
 ]
 
+{ #category : 'tests' }
+H2ServerTest >> testRoomForSockets [
+	"The VM signals no more semaphores than this, and each socket has three."
+
+	self assert: Smalltalk vm maxExternalSemaphores >= (server limits maximumConnections * 3)
+]
+
 { #category : 'tests - Zinc' }
 H2ServerTest >> testSession [
 
