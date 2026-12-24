@@ -19,10 +19,10 @@ on the same computer, without TLS.
 
 | 1000 requests, 20 ms each | Connections | Seconds |
 | --- | --- | --- |
-| HTTP/2 | 1 | 0.37 |
-| HTTP/1.1 (Zinc) | 1 | 30.54 |
-| HTTP/1.1 (Zinc) | 6 | 4.51 |
-| HTTP/1.1 (Zinc) | 30 | 0.81 |
+| HTTP/2 | 1 | 0.38 |
+| HTTP/1.1 (Zinc) | 1 | 32.15 |
+| HTTP/1.1 (Zinc) | 6 | 5.02 |
+| HTTP/1.1 (Zinc) | 30 | 1.03 |
 
 This was Pharo 14 on a Mac with an ARM processor. The server allows 100 requests at the
 same time on one connection, which is its default. To measure on your computer:
@@ -31,8 +31,8 @@ same time on one connection, which is its default. To measure on your computer:
 checks/run.sh timing memory
 ```
 
-`memory` sends 100,000 requests and shows the memory of client and server ten times, so you
-can see that it does not grow.
+`memory` sends 100,000 requests and shows the memory of client and server ten times. In the
+same run it stayed at 81 MB on both sides, which is the size of the image.
 
 ## Use Zinc when
 
