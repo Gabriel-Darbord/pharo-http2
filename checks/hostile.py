@@ -25,6 +25,7 @@ PROCESS_ID is the one of the server, to watch its memory.
 """
 
 import asyncio
+import errno
 import json
 import random
 import ssl
@@ -145,17 +146,26 @@ def damage(data, rng):
 
 async def open_connection(port):
     """More clients than the system keeps in its queue can come before the server takes the first
-    one. macOS then refuses the others, and Linux lets them wait."""
-    for _ in range(50):
+    one. macOS then refuses the others, and Linux lets them wait. A port of a client that has gone
+    is free again after some time: 30 seconds on macOS, which has 16,384 of them, and 60 on Linux."""
+    refusals, end = 0, time.monotonic() + 120
+    while refusals < 50 and time.monotonic() < end:
         try:
             return await asyncio.open_connection(HOST, port)
         except ConnectionError:
+            refusals += 1
             open_connection.refused += 1
             await asyncio.sleep(0.1)
-    raise ConnectionError("The server takes no more connections")
+        except OSError as error:
+            if error.errno != errno.EADDRNOTAVAIL:
+                raise
+            open_connection.waited = True
+            await asyncio.sleep(1)
+    raise ConnectionError("The server takes no more connections, or the system has no free port")
 
 
 open_connection.refused = 0
+open_connection.waited = False
 
 
 async def talk(port, data, rng):
@@ -246,6 +256,8 @@ async def open_all(plain, secure, count, process, seed):
     for start in range(0, count, 1000):
         await asyncio.gather(*(one(random.Random(rng.random())) for _ in range(min(1000, count - start))))
         peak = max(peak, resident_memory(process))
+    if open_connection.waited:
+        await asyncio.sleep(60)  # The next check needs ports too.
     after = await quiet_state(plain)
     print(
         f"{count} connections with errors: the server ended {ended} of them, the others were still correct enough. "
