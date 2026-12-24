@@ -387,12 +387,13 @@ def settings_flood():
 
 
 def moving_windows():
-    """Each SETTINGS frame changes the windows of all streams, again and again."""
+    """Each SETTINGS frame changes the windows of all streams, for its last value is not the one before."""
     yield BEGIN
     for stream in range(1, 200, 2):
         yield frame(HEADERS, END_HEADERS, stream, request("/echo", "POST"))
     while True:
-        yield frame(SETTINGS, payload=struct.pack(">HIHI", 4, 65535, 4, 65534) * 16)
+        for last in (60000, 65535):
+            yield frame(SETTINGS, payload=struct.pack(">HIHI", 4, 65534, 4, last) * 16)
 
 
 def large_settings():
