@@ -7,7 +7,11 @@ I am an HTTP/2 server. I am a Zinc server too: the delegates, the authenticators
 	(H2Client to: 'http://localhost:8080') get: '/you'.
 	server stop
 
-Without a certificate I speak HTTP/2 with clients that know it beforehand (h2c). Browsers never do.
+Without a certificate I speak HTTP/2 with clients that know it beforehand (h2c). Browsers never do. They need TLS:
+
+	H2Server on: 8443 certificate: 'server.pem' key: 'server.key'
+
+Both files are PEM. The first one has the certificate of the server, then those between it and its authority. When the files change, new connections get the new certificate. A client that does not ask for HTTP/2 is refused.
 
 Each request runs in a process of its own, so a slow one does not hold the others, not even those of the same connection.
 
@@ -24,11 +28,23 @@ Class {
 		'connectionsLock',
 		'budget',
 		'log',
-		'streamsBodies'
+		'streamsBodies',
+		'tlsSettings'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
 }
+
+{ #category : 'instance creation' }
+H2Server class >> on: anInteger certificate: aFileReferenceOrString key: anotherFileReferenceOrString [
+	"With TLS. Both files are PEM. The first one holds the certificate, then those between it and its authority."
+
+	^ (self on: anInteger)
+		  tlsSettings: (H2ServerTLSSettings new
+				   certificateFile: aFileReferenceOrString keyFile: anotherFileReferenceOrString;
+				   yourself);
+		  yourself
+]
 
 { #category : 'requests' }
 H2Server >> codeFor: anException [
@@ -202,13 +218,24 @@ H2Server >> roomFor: aStream [
 	^ length min: (self localOptions at: #maximumEntitySize)
 ]
 
+{ #category : 'accessing' }
+H2Server >> scheme [
+
+	^ tlsSettings ifNil: [ super scheme ] ifNotNil: [ #https ]
+]
+
 { #category : 'connections' }
 H2Server >> serve: aSocket [
 	"Reading and writing go before the handlers, and those before the user of the image."
 
-	| connection |
+	| connection transport |
 	self connections size >= limits maximumConnections ifTrue: [ ^ aSocket destroy ].
-	connection := H2ServerConnection on: (self transportOn: aSocket) limits: limits.
+	transport := [ self transportOn: aSocket ]
+		             on: H2TransportError
+		             do: [ :error |
+				             self logServerReadError: error.
+				             ^ aSocket destroy ].
+	connection := H2ServerConnection on: transport limits: limits.
 	connection
 		server: self;
 		log: log.
@@ -227,6 +254,14 @@ H2Server >> serveConnectionsOn: listeningSocket [
 	socket isValid ifFalse: [ ^ self ].
 	self logConnectionAccepted: socket.
 	self serve: socket
+]
+
+{ #category : 'public' }
+H2Server >> start [
+	"A wrong certificate is told here, and not to the first client."
+
+	tlsSettings ifNotNil: [ tlsSettings context ].
+	super start
 ]
 
 { #category : 'public' }
@@ -263,10 +298,26 @@ H2Server >> streamsBodies: aBoolean [
 	streamsBodies := aBoolean
 ]
 
+{ #category : 'options' }
+H2Server >> tlsSettings [
+	"An H2ServerTLSSettings, or nil for a server without TLS."
+
+	^ tlsSettings
+]
+
+{ #category : 'options' }
+H2Server >> tlsSettings: anH2ServerTLSSettings [
+	"Counts for new connections. nil turns TLS off."
+
+	tlsSettings := anH2ServerTLSSettings
+]
+
 { #category : 'connections' }
 H2Server >> transportOn: aSocket [
 
-	^ H2SocketTransport on: aSocket
+	| transport |
+	transport := H2SocketTransport on: aSocket.
+	^ tlsSettings ifNil: [ transport ] ifNotNil: [ :settings | H2TLSTransport on: transport session: settings context newSession ]
 ]
 
 { #category : 'request handling' }

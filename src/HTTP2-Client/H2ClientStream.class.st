@@ -16,8 +16,9 @@ Class {
 		'isBodyless',
 		'exchange'
 	],
-	#category : 'HTTP2-Client',
-	#package : 'HTTP2-Client'
+	#category : 'HTTP2-Client-Requests',
+	#package : 'HTTP2-Client',
+	#tag : 'Requests'
 }
 
 { #category : 'receiving' }

@@ -34,10 +34,12 @@ Class {
 		'timeLimit',
 		'attempts',
 		'starting',
-		'writer'
+		'writer',
+		'zincCall'
 	],
-	#category : 'HTTP2-Client',
-	#package : 'HTTP2-Client'
+	#category : 'HTTP2-Client-Requests',
+	#package : 'HTTP2-Client',
+	#tag : 'Requests'
 }
 
 { #category : 'instance creation' }
@@ -63,12 +65,19 @@ H2Exchange class >> maximumAttempts [
 	^ 5
 ]
 
+{ #category : 'private' }
+H2Exchange >> bodyReader [
+
+	^ zincCall ifNil: [ H2EntityReader on: stream ]
+]
+
 { #category : 'cancelling' }
 H2Exchange >> cancel [
 	"Nobody needs the answer. Who waits for it gets an H2StreamEnded."
 
 	isCancelled := true.
-	stream ifNotNil: [ stream cancel ]
+	stream ifNotNil: [ stream cancel ].
+	zincCall ifNotNil: [ zincCall cancel ]
 ]
 
 { #category : 'repeating' }
@@ -78,6 +87,14 @@ H2Exchange >> countAttemptOn: aStream [
 	(aStream isOpened not and: [ aStream connection answeredCount > 0 ]) ifTrue: [ ^ self ].
 	attempts := attempts + 1.
 	(Delay forMilliseconds: attempts * 20) wait
+]
+
+{ #category : 'http/1.1' }
+H2Exchange >> fallBackToZinc [
+
+	zincCall := H2ZincCall client: client request: request milliseconds: self remainingMilliseconds.
+	isCancelled ifTrue: [ zincCall cancel ].
+	zincCall start
 ]
 
 { #category : 'initialization' }
@@ -118,6 +135,13 @@ H2Exchange >> isIdempotent [
 	^ #( 'GET' 'HEAD' 'PUT' 'DELETE' 'OPTIONS' 'TRACE' ) includes: request method asString
 ]
 
+{ #category : 'http/1.1' }
+H2Exchange >> mayFallBackAfter: anError [
+	"A body that can be read only once may be half gone."
+
+	^ client fallsBackToZinc and: [ anError needsHTTP11 and: [ self isBodyInMemory or: [ stream isNil ] ] ]
+]
+
 { #category : 'repeating' }
 H2Exchange >> mayRepeat: aStream [
 	"Only what the server surely did nothing with, or what does no harm when it is done twice. Not when the server never spoke HTTP/2."
@@ -136,8 +160,11 @@ H2Exchange >> openStream [
 	stream := [ client newStream ]
 		          on: H2Error
 		          do: [ :error |
-				          startError := error.
-				          ^ self ].
+				          ^ (self mayFallBackAfter: error)
+					            ifTrue: [
+							            client beWithoutHTTP2.
+							            self fallBackToZinc ]
+					            ifFalse: [ startError := error ] ].
 	stream
 		exchange: self;
 		trailersToSend: trailersBlock;
@@ -162,6 +189,18 @@ H2Exchange >> printOn: aStream [
 				nextPutAll: ', ';
 				nextPutAll: stream stateName ].
 	aStream nextPut: $)
+]
+
+{ #category : 'private' }
+H2Exchange >> recoverFrom: anError on: aStream [
+	"A server that never spoke HTTP/2 never will."
+
+	sendError ifNotNil: [ H2Error signal: 'The body could not be written. ' , sendError description ].
+	(self mayFallBackAfter: anError) ifTrue: [
+			aStream connection isEstablished ifFalse: [ client beWithoutHTTP2 ].
+			^ self fallBackToZinc ].
+	(self mayRepeat: aStream) ifFalse: [ anError pass ].
+	self repeatAllOn: aStream
 ]
 
 { #category : 'private' }
@@ -213,7 +252,7 @@ H2Exchange >> responseReadBy: aBlock [
 					  answer := self waitForAnswer.
 					  [
 						  znResponse := answer asZnResponse.
-						  aBlock value: (H2EntityReader on: stream) value: znResponse ] ifCurtailed: [ self cancel ].
+						  aBlock value: self bodyReader value: znResponse ] ifCurtailed: [ self cancel ].
 					  response := znResponse ] ]
 ]
 
@@ -251,6 +290,7 @@ H2Exchange >> start [
 	writer := H2MessageWriter request: request scheme: client url scheme asString.
 	writer headers.
 	startedAt := Time millisecondClockValue.
+	client isWithoutHTTP2 ifTrue: [ ^ self fallBackToZinc ].
 	starting critical: [ self openStream ]
 ]
 
@@ -272,7 +312,7 @@ H2Exchange >> timeLimit: seconds [
 H2Exchange >> trailers [
 	"The headers that came after the body, as ZnHeaders. Waits for the end of the body, so read it first."
 
-	^ (stream isNil or: [ stream atEnd not or: [ stream trailers isNil ] ])
+	^ (zincCall isNotNil or: [ stream isNil or: [ stream atEnd not or: [ stream trailers isNil ] ] ])
 		  ifTrue: [ ZnHeaders new ]
 		  ifFalse: [ stream trailers asZnHeaders ]
 ]
@@ -293,16 +333,14 @@ H2Exchange >> value [
 
 { #category : 'private' }
 H2Exchange >> waitForAnswer [
-	"The H2ResponseHeaders. Sends the request again when it may."
+	"The H2ResponseHeaders, or the H2ZincCall. Both answer a ZnResponse. Sends the request again when it may."
 
 	[
 		| current |
+		zincCall ifNotNil: [ ^ zincCall ].
 		startError ifNotNil: [ startError signalAgain ].
 		current := stream.
 		[ ^ current answer ]
 			on: H2StreamEnded
-			do: [ :error |
-					sendError ifNotNil: [ H2Error signal: 'The body could not be written. ' , sendError description ].
-					(self mayRepeat: current) ifFalse: [ error pass ] ].
-		self repeatAllOn: current ] repeat
+			do: [ :error | self recoverFrom: error on: current ] ] repeat
 ]

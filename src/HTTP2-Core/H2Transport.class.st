@@ -61,6 +61,13 @@ H2Transport >> peerAddress [
 	^ nil
 ]
 
+{ #category : 'opening' }
+H2Transport >> prepare [
+	"Does the next step that is needed before the first byte can be sent. Answers whether nothing is left to do, and never waits. The process that reads sends it until then."
+
+	^ true
+]
+
 { #category : 'receiving' }
 H2Transport >> receiveInto: aByteArray startingAt: anInteger [
 	"Answers how many bytes were there. Never waits."

@@ -26,6 +26,12 @@ H2ProtocolError >> code: anInteger [
 	code := anInteger
 ]
 
+{ #category : 'testing' }
+H2ProtocolError >> needsHTTP11 [
+
+	^ code = H2ErrorCode http11Required
+]
+
 { #category : 'signaling' }
 H2ProtocolError >> signalAgain [
 

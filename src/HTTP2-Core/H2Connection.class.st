@@ -332,9 +332,7 @@ H2Connection >> finish [
 { #category : 'running' }
 H2Connection >> fork: aBlock at: aPriority named: aString [
 
-	^ aBlock newProcess
-		  priority: aPriority;
-		  name: 'HTTP/2 ' , aString;
+	^ (self newProcess: aBlock at: aPriority named: aString)
 		  resume;
 		  yourself
 ]
@@ -509,6 +507,15 @@ H2Connection >> name [
 	^ String streamContents: [ :stream | stream << self class sideName << ' ' << number asString ]
 ]
 
+{ #category : 'running' }
+H2Connection >> newProcess: aBlock at: aPriority named: aString [
+
+	^ aBlock newProcess
+		  priority: aPriority;
+		  name: 'HTTP/2 ' , aString;
+		  yourself
+]
+
 { #category : 'streams' }
 H2Connection >> newStreamFor: streamId [
 	"The other side opens a stream. Signals an error when it cannot."
@@ -550,6 +557,13 @@ H2Connection >> ownSettings [
 		  (H2Settings maximumStreams -> limits maximumStreams).
 		  (H2Settings initialWindowSize -> limits streamWindow).
 		  (H2Settings maximumHeaderListSize -> limits maximumHeaderListSize) }
+]
+
+{ #category : 'running' }
+H2Connection >> prepareTransport [
+	"When this fails, the process that writes learns it from the transport."
+
+	[ [ transport prepare ] whileFalse: [ self waitForInput ] ] ensure: [ writerProcess resume ]
 ]
 
 { #category : 'printing' }
@@ -739,6 +753,7 @@ H2Connection >> run [
 	[
 		[
 			[
+				self prepareTransport.
 				self readPreface.
 				[ isEnding ] whileFalse: [ self receiveNext ] ]
 				on: H2ConnectionOver , H2ConnectionError , H2TransportError
@@ -764,13 +779,13 @@ H2Connection >> sendWindow [
 
 { #category : 'running' }
 H2Connection >> startAt: aPriority [
-	"Forks my two processes."
+	"Forks my two processes. The one that writes starts when the transport is ready."
 
 	lock critical: [
 			self writePreface.
 			self send: (H2SettingsFrame entries: self ownSettings).
 			self giveConnectionCredit ].
-	writerProcess := self fork: [ self writeAll ] at: aPriority named: 'writer'.
+	writerProcess := self newProcess: [ self writeAll ] at: aPriority named: 'writer'.
 	readerProcess := self fork: [ self run ] at: aPriority named: 'reader'
 ]
 

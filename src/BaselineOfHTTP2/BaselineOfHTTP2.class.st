@@ -28,8 +28,9 @@ BaselineOfHTTP2 >> baseline: spec [
 			spec
 				package: 'HTTP2-HPACK';
 				package: 'HTTP2-Core' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
-				package: 'HTTP2-Client' with: [ spec requires: #( 'HTTP2-Core' ) ];
-				package: 'HTTP2-Server' with: [ spec requires: #( 'HTTP2-Core' ) ];
+				package: 'HTTP2-TLS' with: [ spec requires: #( 'HTTP2-Core' ) ];
+				package: 'HTTP2-Client' with: [ spec requires: #( 'HTTP2-TLS' ) ];
+				package: 'HTTP2-Server' with: [ spec requires: #( 'HTTP2-TLS' ) ];
 				package: 'HTTP2-HPACK-Tests' with: [ spec requires: #( 'HTTP2-HPACK' ) ];
 				package: 'HTTP2-Tests' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];
 				package: 'HTTP2-Checks' with: [ spec requires: #( 'HTTP2-Client' 'HTTP2-Server' ) ];

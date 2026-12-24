@@ -147,12 +147,22 @@ H2SocketTransport >> receiveInto: aByteArray startingAt: anInteger [
 { #category : 'sending' }
 H2SocketTransport >> send: aByteArray count: count within: seconds [
 
+	self
+		send: aByteArray
+		startingAt: 1
+		count: count
+		within: seconds
+]
+
+{ #category : 'sending' }
+H2SocketTransport >> send: aByteArray startingAt: anInteger count: count within: seconds [
+
 	| start sent |
 	start := Time millisecondClockValue.
 	sent := 0.
 	[ sent < count ] whileTrue: [
 			| taken |
-			taken := self sendNow: aByteArray startingAt: sent + 1 count: count - sent.
+			taken := self sendNow: aByteArray startingAt: anInteger + sent count: count - sent.
 			sent := sent + taken.
 			taken = 0 ifTrue: [
 					(Time millisecondsSince: start) > (seconds * 1000) ifTrue: [

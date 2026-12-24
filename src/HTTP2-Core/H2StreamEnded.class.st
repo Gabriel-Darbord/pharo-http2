@@ -72,7 +72,13 @@ H2StreamEnded >> isUnprocessed [
 H2StreamEnded >> mayBeRepeated [
 	"Whether the same request can have a better end on another connection."
 
-	^ code ~= H2ErrorCode http11Required
+	^ self needsHTTP11 not
+]
+
+{ #category : 'testing' }
+H2StreamEnded >> needsHTTP11 [
+
+	^ code = H2ErrorCode http11Required
 ]
 
 { #category : 'signaling' }

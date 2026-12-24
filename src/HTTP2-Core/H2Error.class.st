@@ -13,6 +13,13 @@ Class {
 	#tag : 'Errors'
 }
 
+{ #category : 'testing' }
+H2Error >> needsHTTP11 [
+	"Whether the other side has told that HTTP/1.1 would do."
+
+	^ false
+]
+
 { #category : 'signaling' }
 H2Error >> signalAgain [
 	"An error can be told to several processes, and an exception is signaled once. So each of them gets a copy."

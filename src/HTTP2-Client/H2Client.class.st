@@ -17,7 +17,13 @@ Any ZnRequest will do:
 
 I connect with the first request. When the connection ends I make a new one with the next request.
 
+With the scheme https, the two sides choose HTTP/2 while TLS begins. I check the certificate of the server with the authorities of the system. #tlsSettings: changes that, for example for a server of your own:
+
+	client tlsSettings: (H2ClientTLSSettings new certificateAuthoritiesFile: 'authority.pem'; yourself)
+
 The scheme http stands for HTTP/2 without TLS, for a server that is known to speak it. I do not ask whether it does (RFC 9113, 3.3).
+
+A server that knows no HTTP/2 gives an H2NotSupported. After #fallBackToZinc I speak HTTP/1.1 with such a server instead, with the messages of Zinc and one connection for each request.
 
 #timeout: is how many seconds the server can do nothing while I wait for it, 30 at first. #timeLimit: is for a whole exchange, and there is none at first. I follow no redirect, keep no cookies and use no proxy.
 "
@@ -34,10 +40,14 @@ Class {
 		'mutex',
 		'connects',
 		'connectError',
-		'log'
+		'log',
+		'tlsSettings',
+		'fallsBackToZinc',
+		'isWithoutHTTP2'
 	],
-	#category : 'HTTP2-Client',
-	#package : 'HTTP2-Client'
+	#category : 'HTTP2-Client-Requests',
+	#package : 'HTTP2-Client',
+	#tag : 'Requests'
 }
 
 { #category : 'instance creation' }
@@ -45,6 +55,12 @@ H2Client class >> to: aUrl [
 	"The path of the URL, if any, is where the paths of the requests start from."
 
 	^ self basicNew initializeUrl: aUrl asZnUrl
+]
+
+{ #category : 'http/1.1' }
+H2Client >> beWithoutHTTP2 [
+
+	isWithoutHTTP2 := true
 ]
 
 { #category : 'private' }
@@ -139,6 +155,19 @@ H2Client >> executeAsync: aZnRequest [
 	^ (self exchangeFor: aZnRequest) start
 ]
 
+{ #category : 'http/1.1' }
+H2Client >> fallBackToZinc [
+	"Use HTTP/1.1 when the server does not speak HTTP/2, instead of signaling H2NotSupported. Each request then has a connection of its own."
+
+	fallsBackToZinc := true
+]
+
+{ #category : 'http/1.1' }
+H2Client >> fallsBackToZinc [
+
+	^ fallsBackToZinc
+]
+
 { #category : 'requests' }
 H2Client >> get: aPath [
 
@@ -172,6 +201,8 @@ H2Client >> initialize [
 	headers := OrderedDictionary new.
 	connects := 0.
 	timeout := 30.
+	tlsSettings := H2ClientTLSSettings new.
+	fallsBackToZinc := isWithoutHTTP2 := false.
 	limits := H2Limits new
 		          keepAliveSeconds: 15;
 		          yourself
@@ -191,6 +222,13 @@ H2Client >> isConnected [
 	"Whether the connection takes requests."
 
 	^ connection isNotNil and: [ connection isDraining not ]
+]
+
+{ #category : 'http/1.1' }
+H2Client >> isWithoutHTTP2 [
+	"Whether the server was found not to speak HTTP/2, so that I do not ask it again."
+
+	^ fallsBackToZinc and: [ isWithoutHTTP2 ]
 ]
 
 { #category : 'accessing' }
@@ -250,7 +288,24 @@ H2Client >> openConnection [
 { #category : 'connecting' }
 H2Client >> openTransport [
 
-	^ H2SocketTransport connectTo: url host port: url portOrDefault within: (timeout ifNil: [ limits handshakeSeconds ])
+	^ self openTransportSpeaking: 'h2'
+]
+
+{ #category : 'connecting' }
+H2Client >> openTransportSpeaking: aProtocolName [
+	"The name is the one of ALPN: h2 or http/1.1. Without TLS there is nobody to tell it."
+
+	| seconds |
+	seconds := timeout ifNil: [ limits handshakeSeconds ].
+	^ url isHttps
+		  ifTrue: [
+				  H2TLSTransport
+					  connectTo: url host
+					  port: url portOrDefault
+					  settings: tlsSettings
+					  speaking: aProtocolName
+					  within: seconds ]
+		  ifFalse: [ H2SocketTransport connectTo: url host port: url portOrDefault within: seconds ]
 ]
 
 { #category : 'requests' }
@@ -321,6 +376,20 @@ H2Client >> timeout: seconds [
 	"How long the server can do nothing while I wait for it. It is also the time to connect. nil for no limit."
 
 	timeout := seconds
+]
+
+{ #category : 'accessing' }
+H2Client >> tlsSettings [
+	"Which servers I accept over TLS, an H2ClientTLSSettings."
+
+	^ tlsSettings
+]
+
+{ #category : 'accessing' }
+H2Client >> tlsSettings: anH2ClientTLSSettings [
+	"Several clients can share one, so that the files are read once."
+
+	tlsSettings := anH2ClientTLSSettings
 ]
 
 { #category : 'accessing' }
