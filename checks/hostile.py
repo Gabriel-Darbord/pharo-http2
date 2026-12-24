@@ -258,7 +258,7 @@ async def open_all(plain, secure, count, process, seed):
         peak = max(peak, resident_memory(process))
     if open_connection.waited:
         await asyncio.sleep(60)  # The next check needs ports too.
-    after = await quiet_state(plain)
+    after = await quiet_state(plain, before)
     print(
         f"{count} connections with errors: the server ended {ended} of them, the others were still correct enough. "
         f"Now {describe(before, after)}; at most {peak} MB resident. "
@@ -277,12 +277,16 @@ async def state(port):
     return result
 
 
-async def quiet_state(port):
-    """Ends that are still on their way get some seconds."""
+async def quiet_state(port, before=None):
+    """Ends that are still on their way get some seconds. A process may end a moment after its
+    connection. So the number of processes must come back to the one before, or not change any more."""
+    last = before and before["processes"]
     for _ in range(40):
         now = await state(port)
-        if now["connections"] <= 1:
+        if now["connections"] <= 1 and now["processes"] == last:
             break
+        if before is None:
+            last = now["processes"]
         await asyncio.sleep(0.5)
     return now
 
@@ -298,7 +302,9 @@ def describe(before, after):
 
 def check_quiet(before, after):
     assert after["connections"] == 1 and after["streams"] == 1, "connections or streams are left behind"
-    assert after["processes"] == before["processes"], "processes are left behind"
+    assert after["processes"] == before["processes"], (
+        f"{after['processes'] - before['processes']} processes are left behind"
+    )
     assert after["memory"] - before["memory"] < 20 * MEGABYTE, "memory is left behind"
 
 
@@ -484,7 +490,7 @@ async def attack_all(port, process):
         seconds = time.monotonic() - start
         answer = await asyncio.wait_for(state(port), 10)
         writer.transport.abort()
-        after = await quiet_state(port)
+        after = await quiet_state(port, before)
         name = each.__name__.replace("_", " ")
         print(
             f"{name}: {'ended' if has_ended else 'NOT ENDED'} with {code} after {count} pieces and {seconds:.1f} s, "
@@ -518,7 +524,7 @@ async def attack_with_windows(port, process):
         f"{resident_memory(process)} MB resident",
         flush=True,
     )
-    check_quiet(before, await quiet_state(port))
+    check_quiet(before, await quiet_state(port, before))
 
 
 async def attack_without_reading(port, process):
@@ -533,7 +539,7 @@ async def attack_without_reading(port, process):
     )
     for *_, writer in attackers:
         writer.transport.abort()
-    check_quiet(before, await quiet_state(port))
+    check_quiet(before, await quiet_state(port, before))
 
 
 async def attack_with_silence(port, process):
@@ -553,7 +559,7 @@ async def attack_with_silence(port, process):
     )
     for _, writer in connections:
         writer.transport.abort()
-    check_quiet(before, await quiet_state(port))
+    check_quiet(before, await quiet_state(port, before))
 
 
 # --- A server
