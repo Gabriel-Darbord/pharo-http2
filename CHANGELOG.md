@@ -27,8 +27,8 @@
   process can end an answer, with `interruptWithHeaders:trailers:`.
 - `H2Server>>largeHeadersAnswer:` gives an answer to requests whose headers are too large.
 - `H2Server>>onHandshakeError:` tells why a client could not begin TLS.
-- Small answers go to the network in one write. `H2Stream>>sendTogether:` does this for
-  what a program writes itself.
+- Small requests and answers of Zinc go to the network in one write.
+  `H2Stream>>sendTogether:` does this for what a program writes itself.
 - The processes that wait for the lock of a connection get it in their order. Before, a
   busy connection could make them wait for long.
 - A server accepts one PING for each DATA frame that it sends. Before, it ended the

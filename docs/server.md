@@ -43,8 +43,9 @@ server onRequest: [ :request |
 
 The block runs once, in a process of its own, when the client has cancelled, when the
 connection has ended, or when a time limit is over. It gets the `H2StreamEnded` that says why.
-It never runs after the handler has ended. `terminate` runs the `ensure:` blocks of the
-handler.
+`terminate` runs the `ensure:` blocks of the handler. The block never starts after the handler
+has ended. The handler has not ended while the server still writes the `ZnResponse` that the
+block of `onRequest:` gave.
 
 ### Time limits
 
@@ -59,10 +60,15 @@ stream
 	trailers: { HPACKHeader name: 'x-reason' value: 'time is over' }
 ```
 
-When nothing of the answer was sent, the client gets these headers and no body. When the
-answer has begun, it ends with these trailers. When a part of the body still waits to leave,
-the stream is reset, because the trailers would come after half a message. What the handler
-sends afterwards signals `H2StreamEnded`.
+- When nothing of the answer has left, the client gets these headers and no body. What
+  `sendTogether:` still gathers has not left.
+- When the answer has begun, it ends with these trailers.
+- The stream is reset when the client could take a part of the answer for all of it. This is so
+  without trailers, when a part of the body still waits to leave, and when the answer has a
+  `content-length`.
+- An answer that was already complete leaves as it is.
+
+What the handler sends afterwards signals `H2StreamEnded`.
 
 ## Bodies as streams
 
@@ -138,7 +144,7 @@ client := H2Client to: 'http://localhost:8080'.
 ## Headers that are too large
 
 A request with headers larger than `maximumHeaderListSize` is reset. The server can also
-answer it, without a handler:
+answer it, without a handler. It ignores the body and the trailers of such a request:
 
 ```smalltalk
 server largeHeadersAnswer: { HPACKHeader name: ':status' value: '431' }

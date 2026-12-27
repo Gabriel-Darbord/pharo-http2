@@ -151,6 +151,21 @@ H2ServerConnectionTest >> requestHeaders [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> sendLargeRequestThen: associations on: streamId [
+	"Too many headers, a body, and these headers after it, in one piece as the network gives them."
+
+	| buffer |
+	buffer := H2Buffer new.
+	(H2HeadersFrame
+		 streamId: streamId
+		 block: (peer encode: self requestHeaders , { ('large' -> (String new: 900 withAll: $a)) })
+		 endStream: false) writeOn: buffer.
+	(H2DataFrame streamId: streamId bytes: #[ 1 2 3 ] endStream: false) writeOn: buffer.
+	(H2HeadersFrame streamId: streamId block: (peer encode: associations) endStream: true) writeOn: buffer.
+	peer sendBytes: buffer contents
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> serve: aBlock [
 	"The block gets each stream. The settings have been exchanged when this returns."
 
@@ -576,6 +591,45 @@ H2ServerConnectionTest >> testFrameTooLarge [
 	self assertGoAway: H2ErrorCode frameSizeError
 ]
 
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testHandlerThatFailsIsNotAbandoned [
+	"The server resets the stream of a handler that ends without a whole answer. Nobody has to stop that handler."
+
+	| isAbandoned |
+	isAbandoned := false.
+	self serve: [ :stream |
+			stream whenAbandoned: [ isAbandoned := true ].
+			stream endUnfinished ].
+	self ask: 1.
+	self assertReset: H2ErrorCode internalError on: 1.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ]).
+	(Delay forMilliseconds: 50) wait.
+	self deny: isAbandoned
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testHandlerThatIsOverIsNotAbandoned [
+	"The client cancels while the handler, whose work is done, waits for the lock to say so."
+
+	| isAbandoned handled stream |
+	isAbandoned := false.
+	handled := Semaphore new.
+	self serve: [ :each |
+			stream := each.
+			each whenAbandoned: [ isAbandoned := true ].
+			handled wait ].
+	self ask: 1.
+	self assert: (self repeat: [ ] until: [ stream isNotNil ]).
+	connection lock critical: [
+			handled signal.
+			(Delay forMilliseconds: 50) wait.
+			stream cancel ].
+	self assertReset: H2ErrorCode cancel on: 1.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ]).
+	(Delay forMilliseconds: 50) wait.
+	self deny: isAbandoned
+]
+
 { #category : 'tests' }
 H2ServerConnectionTest >> testHandlersRunAtTheSameTime [
 
@@ -642,6 +696,27 @@ H2ServerConnectionTest >> testHeadersTooLarge [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testHeadersTooLargeBeforeTheRest [
+	"The rest of the request is here before the answer has left. Its trailers are no request of their own."
+
+	| handled |
+	limits maximumHeaderListSize: 1000.
+	handled := 0.
+	self startServing: [ :stream |
+			handled := handled + 1.
+			self answerHelloOn: stream ].
+	server largeHeadersAnswer: (self status: '431').
+	self shakeHands.
+	connection lock critical: [ self sendLargeRequestThen: { ('x-sum' -> '6') } on: 1 ].
+	self assert: peer nextHeaders equals: { (':status' -> '431') }.
+	self sendLargeRequestThen: self requestHeaders on: 3.
+	self assert: (self repeat: [ ] until: [ connection streams isEmpty ]).
+	self assert: handled equals: 0.
+	self ask: 5.
+	self assert: (self repeat: [ ] until: [ handled = 1 ])
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testHeadersTooLargeGetAnAnswer [
 	"No handler runs, and the rest of the request is ignored."
 
@@ -682,6 +757,48 @@ H2ServerConnectionTest >> testInterruptACompleteAnswer [
 ]
 
 { #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptACompleteAnswerThatIsGathered [
+	"It has only to leave, and does not wait for the end of the block."
+
+	| goOn |
+	goOn := Semaphore new.
+	self serve: [ :stream |
+			stream sendTogether: [
+					self answerHelloOn: stream.
+					stream interruptWithHeaders: (self status: '504') trailers: #(  ).
+					goOn wait ] ].
+	self ask: 1.
+	self assertHelloOn: 1.
+	goOn signal
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptAWriteThatWaits [
+	"The network takes nothing more, so the headers of the second answer wait while its queue is full. The handler that waits for room must hear of the end."
+
+	| failure second |
+	limits sendBufferSize: 1000.
+	self serve: [ :stream |
+			stream sendHeaders: (self status: '200') endStream: false.
+			[ stream write: (ByteArray new: 5000) ]
+				on: H2StreamEnded
+				do: [ :error | failure := error messageText ] ].
+	peer transport capacity: 100.
+	self ask: 1.
+	self waitForFullQueueOn: 1.
+	self ask: 3.
+	self waitForFullQueueOn: 3.
+	second := connection streamAt: 3.
+	self deny: second hasAnswerLeft.
+	second interruptWithHeaders: (self status: '504') trailers: #(  ).
+	self assert: (self repeat: [ ] until: [ connection runningCount = 1 ]).
+	self assert: failure equals: 'The answer was interrupted'.
+	peer transport capacity: 1000000.
+	self assert: peer nextHeaders equals: { (':status' -> '200') }.
+	self assert: peer nextHeaders equals: { (':status' -> '504') }
+]
+
+{ #category : 'tests - abandoned' }
 H2ServerConnectionTest >> testInterruptAfterTheHeaders [
 
 	| frame |
@@ -696,6 +813,20 @@ H2ServerConnectionTest >> testInterruptAfterTheHeaders [
 	frame := peer next: H2HeadersFrame.
 	self assert: frame isEndOfStream.
 	self assert: (peer headersIn: frame) equals: { ('x-late' -> 'yes') }
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptAnAnswerWithALength [
+	"With less than its content-length, the answer breaks a rule (RFC 9113, 8.1.1)."
+
+	self
+		reasonAfter: [ :stream |
+				self assert: (peer next: H2DataFrame) bytes equals: #[ 1 2 3 ].
+				stream interruptWithHeaders: (self status: '504') trailers: { (HPACKHeader name: 'x-late' value: 'yes') } ]
+		handling: [ :stream |
+				stream sendHeaders: (self status: '200') , { (HPACKHeader name: 'content-length' value: '10') } endStream: false.
+				stream write: #[ 1 2 3 ] ].
+	self assertReset: H2ErrorCode cancel on: 1
 ]
 
 { #category : 'tests - abandoned' }
@@ -724,6 +855,47 @@ H2ServerConnectionTest >> testInterruptInTheMiddleOfTheBody [
 	(connection streamAt: 1) interruptWithHeaders: (self status: '504') trailers: #(  ).
 	self assertReset: H2ErrorCode cancel on: 1.
 	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ])
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptWhileTheAnswerIsGathered [
+	"Nothing of it has left, so the client gets the other answer. The handler then hears it."
+
+	| gathered goOn failure |
+	gathered := Semaphore new.
+	goOn := Semaphore new.
+	self serve: [ :stream |
+			stream whenAbandoned: [ goOn signal ].
+			[
+				stream sendTogether: [
+						stream sendHeaders: (self status: '200') endStream: false.
+						stream write: #[ 1 2 3 ].
+						gathered signal.
+						goOn wait.
+						stream finishSending ] ]
+				on: H2StreamEnded
+				do: [ :error | failure := error messageText ] ].
+	self ask: 1.
+	self waitFor: gathered.
+	(connection streamAt: 1) interruptWithHeaders: (self status: '504') trailers: { (HPACKHeader name: 'x-late' value: 'yes') }.
+	self assert: peer nextHeaders equals: { (':status' -> '504') }.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ]).
+	self assert: failure equals: 'The answer was interrupted'
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptWithoutTrailers [
+	"An end without an error would make a part of the body look like all of it."
+
+	self
+		reasonAfter: [ :stream |
+				self assert: peer nextHeaders equals: { (':status' -> '200') }.
+				self assert: (peer next: H2DataFrame) bytes equals: #[ 1 2 3 ].
+				stream interruptWithHeaders: (self status: '504') trailers: #(  ) ]
+		handling: [ :stream |
+				stream sendHeaders: (self status: '200') endStream: false.
+				stream write: #[ 1 2 3 ] ].
+	self assertReset: H2ErrorCode cancel on: 1
 ]
 
 { #category : 'tests' }
@@ -1370,4 +1542,12 @@ H2ServerConnectionTest >> testWrongPreface [
 H2ServerConnectionTest >> waitFor: aSemaphore [
 
 	self deny: (aSemaphore waitTimeoutSeconds: 5)
+]
+
+{ #category : 'helpers' }
+H2ServerConnectionTest >> waitForFullQueueOn: streamId [
+
+	self assert: (self
+			 repeat: [ ]
+			 until: [ connection streams anySatisfy: [ :each | each id = streamId and: [ each unsentSize = limits sendBufferSize ] ] ])
 ]

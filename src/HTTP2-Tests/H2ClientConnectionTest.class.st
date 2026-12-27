@@ -318,6 +318,41 @@ H2ClientConnectionTest >> testResetAfterACompleteAnswer [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testSendTogetherKeepsTheOrder [
+	"The headers of the first stream leave after those of the second, so it has the higher number. A server ends the connection otherwise."
+
+	| first second |
+	self connect: #(  ).
+	first := connection newStream.
+	first sendTogether: [
+			first sendHeaders: self requestHeaders endStream: false.
+			second := self get.
+			first finishSending ].
+	self assert: (peer next: H2HeadersFrame) streamId equals: 1.
+	self assert: (peer next: H2HeadersFrame) streamId equals: 3.
+	self assert: second id equals: 1.
+	self assert: first id equals: 3
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testSendTogetherMoreThanTheQueue [
+	"The stream gets its number when the queue is full, and only once."
+
+	| stream |
+	limits sendBufferSize: 1000.
+	self connect: #(  ).
+	stream := connection newStream.
+	stream sendTogether: [
+			stream sendHeaders: self requestHeaders endStream: false.
+			stream write: (ByteArray new: 5000 withAll: 7).
+			stream finishSending ].
+	self assert: (peer nextBodyOn: 1) size equals: 5000.
+	self answer: 'Hello' on: 1.
+	self assert: (self bodyOf: stream) equals: 'Hello' asByteArray.
+	self assert: self get id equals: 3
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testServerCannotOpenAStream [
 
 	self connect: #(  ).

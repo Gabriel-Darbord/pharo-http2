@@ -82,10 +82,10 @@ H2ServerConnection >> endIfDrained [
 H2ServerConnection >> handle: aStream [
 
 	[ server handleStream: aStream ] ensure: [
-			aStream releaseRoom.
-			lock critical: [
-					aStream handlerIsOver.
-					runningCount := runningCount - 1 ] ]
+			aStream
+				handlerIsOver;
+				releaseRoom.
+			lock critical: [ runningCount := runningCount - 1 ] ]
 ]
 
 { #category : 'initialization' }
@@ -201,12 +201,12 @@ H2ServerConnection >> startHandlerOf: aStream [
 
 { #category : 'streams' }
 H2ServerConnection >> tell: aBlock thatIsAbandoned: aStream because: aFailure [
-	"The block can terminate the handler. So it waits for the lock first, and goes before the handler: that one is then in the middle of nothing."
+	"The block can terminate the handler. So it waits for the lock first, and goes before the handler: that one is then in the middle of nothing. The handler can have ended meanwhile, and then its work must stay as it is."
 
 	self
 		fork: [
 				lock critical: [ ].
-				server tell: aBlock about: aFailure of: aStream ]
+				aStream isHandlerOver ifFalse: [ server tell: aBlock about: aFailure of: aStream ] ]
 		at: server handlerPriority + 1
 		named: 'abandoned request'
 ]

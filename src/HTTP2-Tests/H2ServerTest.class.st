@@ -542,6 +542,21 @@ H2ServerTest >> testSlowReaderFillsNoMemory [
 	self assert: written <= (65535 + server limits sendBufferSize + 10000)
 ]
 
+{ #category : 'tests' }
+H2ServerTest >> testSmallAnswerInOnePiece [
+	"The end has no frame of its own, for the headers, the body and the end leave together."
+
+	| peer frame |
+	server onRequest: [ :request | ZnResponse ok: (ZnEntity text: 'Hello') ].
+	peer := self newPeer.
+	[
+		peer sendHeaders: (self headersFor: '/') on: 1 endStream: true.
+		peer next: H2HeadersFrame.
+		frame := peer next: H2DataFrame.
+		self assert: frame bytes equals: 'Hello' asByteArray.
+		self assert: frame isEndOfStream ] ensure: [ peer close ]
+]
+
 { #category : 'tests - end' }
 H2ServerTest >> testStopLetsRequestsFinish [
 
@@ -688,6 +703,21 @@ H2ServerTest >> testUnknownMethod [
 	peer := self newPeer.
 	peer sendHeaders: { (':method' -> 'BREW') } , (self headersFor: '/') allButFirst on: 1 endStream: true.
 	self assert: peer nextHeaders first equals: ':status' -> '501'
+]
+
+{ #category : 'tests' }
+H2ServerTest >> testWrittenAnswerLeavesAtOnce [
+	"The headers do not wait for a body that is written piece by piece."
+
+	| peer goOn |
+	goOn := Semaphore new.
+	server onRequest: [ :request | ZnResponse ok: (H2WritingEntity type: 'text/plain' writing: [ :out | goOn wait ]) ].
+	peer := self newPeer.
+	[
+		peer sendHeaders: (self headersFor: '/') on: 1 endStream: true.
+		self assert: (peer nextHeaders includes: ':status' -> '200') ] ensure: [
+			goOn signal.
+			peer close ]
 ]
 
 { #category : 'tests - errors' }

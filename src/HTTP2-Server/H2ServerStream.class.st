@@ -13,11 +13,12 @@ A handler can ask to hear that its work is for nobody any more, and end then:
 	handler := Processor activeProcess.
 	stream whenAbandoned: [ handler terminate ]
 
-- request: the H2RequestHeaders;
+- request: the H2RequestHeaders, or nil when they were too large to keep;
 - isContinueExpected: the client waits for a 100 before it sends the body (RFC 9110, 10.1.1). It gets one when somebody reads;
-- isAnswered: the headers of the answer were sent;
+- answerHeaders: the headers of the answer, or nil before somebody has sent them. They can still wait to leave;
 - interruption: another process has ended the answer, an H2StreamEnded, or nil;
 - abandonedBlock: what runs when nobody takes the answer any more, or nil;
+- isHandlerOver: the handler has done its work, so nobody has to stop it;
 - room: the H2Room of the body in the memory of the server;
 - unpackedSize: how many bytes a compressed body has become, beside those that came.
 "
@@ -27,11 +28,12 @@ Class {
 	#instVars : [
 		'request',
 		'isContinueExpected',
-		'isAnswered',
 		'room',
 		'unpackedSize',
 		'interruption',
-		'abandonedBlock'
+		'abandonedBlock',
+		'isHandlerOver',
+		'answerHeaders'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -42,6 +44,14 @@ H2ServerStream >> atEnd [
 
 	self sendContinue.
 	^ super atEnd
+]
+
+{ #category : 'private' }
+H2ServerStream >> canEndWith: trailerHeaders [
+	"Whether the client sees that the answer was cut. Without trailers, or after a part of what the content-length says, it could take the answer for a whole one or a wrong one."
+
+	^ trailerHeaders isNotEmpty and: [
+		  (isPartWritten or: [ sendQueue isNotEmpty ]) not and: [ answerHeaders noneSatisfy: [ :each | each name = 'content-length' ] ] ]
 ]
 
 { #category : 'accessing' }
@@ -71,6 +81,7 @@ H2ServerStream >> endLocal [
 H2ServerStream >> endUnfinished [
 	"My handler is over. Without a whole answer, the client learns at once that no more comes."
 
+	self handlerIsOver.
 	isSendingDone ifTrue: [ ^ self ].
 	self resetWith: (H2StreamEnded code: H2ErrorCode internalError text: 'The handler has not finished its answer')
 ]
@@ -92,34 +103,52 @@ H2ServerStream >> growRoom [
 
 { #category : 'ending' }
 H2ServerStream >> handlerIsOver [
-	"Send me with the lock held."
+	"Send me before anything that can wait for the lock, for the block must not run from now on."
 
+	isHandlerOver := true.
 	abandonedBlock := nil
+]
+
+{ #category : 'testing' }
+H2ServerStream >> hasAnswerLeft [
+	"Whether the client gets the headers of the answer, whatever happens now. All that wait leave together."
+
+	^ self isAnswered and: [ pendingHeaders isEmpty ]
+]
+
+{ #category : 'testing' }
+H2ServerStream >> hasRequest [
+	"Headers that were too large are not kept. Then I am answered already."
+
+	^ request isNotNil or: [ self isAnswered ]
 ]
 
 { #category : 'initialization' }
 H2ServerStream >> initialize [
 
 	super initialize.
-	isContinueExpected := isAnswered := false.
+	isContinueExpected := isHandlerOver := false.
 	unpackedSize := 0
 ]
 
 { #category : 'ending' }
 H2ServerStream >> interruptWithHeaders: headers trailers: trailerHeaders [
-	"For another process than that of my handler, when the time for the answer is over, for example. The answer ends now. When none of it was sent, it is these headers alone. When it has begun, these trailers end it. When a part of the body still waits, they would come after half a message, so I end with RST_STREAM. Both are collections of HPACKHeaders.
+	"For another process than that of my handler, when the time for the answer is over, for example. The answer ends now. When none of it has left, it is these headers alone. When it has begun, these trailers end it. Both are collections of HPACKHeaders.
 
-	What my handler still sends then signals H2StreamEnded. I do nothing when the answer was already complete."
+	The client must not take half an answer for a whole one. So I end with RST_STREAM when there are no trailers, when a part of the body still waits, and when the answer has a content-length.
+
+	What my handler still sends then signals H2StreamEnded. An answer that was already complete leaves as it is."
 
 	connection lock critical: [
-			(isSendingDone or: [ self isClosed ]) ifTrue: [ ^ self ].
+			isSendingDone ifTrue: [ ^ self stopGathering ].
+			self isClosed ifTrue: [ ^ self ].
 			interruption := H2StreamEnded code: H2ErrorCode cancel text: 'The answer was interrupted'.
-			(isPartWritten or: [ sendQueue isNotEmpty ]) ifTrue: [ ^ connection reset: self because: interruption ].
-			isAnswered
+			self hasAnswerLeft
+				ifFalse: [ self replaceAnswerBy: headers ]
 				ifTrue: [
-						trailerHeaders ifNotEmpty: [ pendingTrailers := trailerHeaders ].
-						isSendingDone := true ]
-				ifFalse: [ self queueHeaders: headers endStream: true ].
+						(self canEndWith: trailerHeaders) ifFalse: [ ^ connection reset: self because: interruption ].
+						pendingTrailers := trailerHeaders.
+						isSendingDone := true ].
 			self stopGathering.
 			connection streamCanWrite: self.
 			self tellAbandoned: interruption ]
@@ -129,7 +158,13 @@ H2ServerStream >> interruptWithHeaders: headers trailers: trailerHeaders [
 H2ServerStream >> isAnswered [
 	"Whether the headers of the answer are on their way."
 
-	^ isAnswered
+	^ answerHeaders isNotNil
+]
+
+{ #category : 'testing' }
+H2ServerStream >> isHandlerOver [
+
+	^ isHandlerOver
 ]
 
 { #category : 'testing' }
@@ -157,7 +192,7 @@ H2ServerStream >> openAs: anInteger [
 H2ServerStream >> queueHeaders: headers endStream: aBoolean [
 
 	isContinueExpected := false.
-	isAnswered := true.
+	answerHeaders := headers.
 	super queueHeaders: headers endStream: aBoolean
 ]
 
@@ -185,7 +220,7 @@ H2ServerStream >> receiveData: aFrame [
 { #category : 'frames' }
 H2ServerStream >> receiveHeaders: headers endStream: aBoolean [
 
-	request ifNotNil: [ ^ self receiveTrailers: headers endStream: aBoolean ].
+	self hasRequest ifTrue: [ ^ self receiveTrailers: headers endStream: aBoolean ].
 	request := H2RequestHeaders from: headers.
 	expectedSize := request contentLength.
 	aBoolean
@@ -196,9 +231,9 @@ H2ServerStream >> receiveHeaders: headers endStream: aBoolean [
 
 { #category : 'frames' }
 H2ServerStream >> receiveLargeHeadersEndStream: aBoolean [
-	"RFC 9113, 10.5.1. The server can have an answer for this, which needs no handler. It costs the client as much of its allowance as an end without an answer."
+	"RFC 9113, 10.5.1. The server can have an answer for this, which needs no handler. It costs the client as much of its allowance as an end without an answer. Trailers have no such answer."
 
-	request ifNotNil: [ ^ super receiveLargeHeadersEndStream: aBoolean ].
+	self hasRequest ifTrue: [ ^ super receiveLargeHeadersEndStream: aBoolean ].
 	connection largeHeadersAnswer ifNil: [ super receiveLargeHeadersEndStream: aBoolean ] ifNotNil: [ :headers |
 			connection countNuisance.
 			aBoolean ifTrue: [ self endRemote ].
@@ -210,6 +245,16 @@ H2ServerStream >> releaseRoom [
 	"My handler is over."
 
 	room ifNotNil: [ room giveBack ]
+]
+
+{ #category : 'private' }
+H2ServerStream >> replaceAnswerBy: headers [
+	"Nothing of the answer has left. Who waits for room in my queue learns that there is nothing to wait for."
+
+	pendingHeaders removeAll.
+	sendQueue removeAll.
+	self queueHeaders: headers endStream: true.
+	changed signalAll
 ]
 
 { #category : 'accessing' }

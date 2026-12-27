@@ -177,6 +177,15 @@ H2MessageWriter >> writeHeadersOn: anH2Stream [
 
 { #category : 'writing' }
 H2MessageWriter >> writeOn: anH2Stream [
+	"What is in memory goes out in one piece. A body from elsewhere, and trailers that a block has yet to find, can take their time, and the headers must not wait for them."
+
+	(anH2Stream hasTrailersToSend or: [ message hasEntity and: [ message entity isHeldInMemory not ] ])
+		ifTrue: [ self writePiecesOn: anH2Stream ]
+		ifFalse: [ anH2Stream sendTogether: [ self writePiecesOn: anH2Stream ] ]
+]
+
+{ #category : 'private' }
+H2MessageWriter >> writePiecesOn: anH2Stream [
 
 	self writeHeadersOn: anH2Stream.
 	self writeBodyOn: anH2Stream

@@ -26,8 +26,13 @@ came. With a `Semaphore`, the process that gives it back can take it again befor
 run, and a busy connection makes them wait.
 
 The process that writes is woken when there is something to send. An answer has headers, a
-body and sometimes trailers. The server gathers what is small, with `sendTogether:`, so that
-it wakes that process once, and the network gets one piece.
+body and sometimes trailers. `sendTogether:` gathers them, so that it wakes that process once,
+and the network gets one piece. A message of Zinc does this by itself when its body is in
+memory. A body that a block or a stream gives can take its time, so its headers go first. The
+same is true when a block gives the trailers.
+
+On a client, the numbers of the streams must follow the order in which their headers leave. So
+a stream gets its number when it stops gathering.
 
 A process that sends a body puts bytes in the queue of its stream, and waits when the
 queue is full. A process that reads takes them from another queue, and only then the other

@@ -6,7 +6,9 @@ I am a stream seen by the client: I send a request, and get its answer.
 	stream answer status
 
 - answer: the H2ResponseHeaders. The interim answers before them, those from 100 to 199, are dropped;
-- isBodyless: the request was HEAD, so that a content-length says nothing about my body.
+- isBodyless: the request was HEAD, so that a content-length says nothing about my body;
+- isAnnounced: my connection knows that I have headers to send, and gives me a number;
+- exchange: the H2Exchange that I carry, or nil.
 "
 Class {
 	#name : 'H2ClientStream',
@@ -14,12 +16,22 @@ Class {
 	#instVars : [
 		'answer',
 		'isBodyless',
-		'exchange'
+		'exchange',
+		'isAnnounced'
 	],
 	#category : 'HTTP2-Client-Requests',
 	#package : 'HTTP2-Client',
 	#tag : 'Requests'
 }
+
+{ #category : 'private' }
+H2ClientStream >> announce [
+	"The numbers of the streams follow the order in which their headers leave. While I gather, others can go before me, so I take none."
+
+	(isGathering or: [ isAnnounced ]) ifTrue: [ ^ self ].
+	isAnnounced := true.
+	connection streamHasHeaders: self
+]
 
 { #category : 'receiving' }
 H2ClientStream >> answer [
@@ -80,7 +92,7 @@ H2ClientStream >> hasAnswer [
 H2ClientStream >> initialize [
 
 	super initialize.
-	isBodyless := false
+	isBodyless := isAnnounced := false
 ]
 
 { #category : 'frames' }
@@ -109,7 +121,7 @@ H2ClientStream >> receiveInterimEndingStream: aBoolean [
 H2ClientStream >> sendHeaders: headers endStream: aBoolean [
 
 	super sendHeaders: headers endStream: aBoolean.
-	connection streamHasHeaders: self
+	self announce
 ]
 
 { #category : 'frames' }
@@ -119,6 +131,13 @@ H2ClientStream >> sizeIn: aHeaderList [
 	^ (isBodyless or: [ #( 204 304 ) includes: aHeaderList status ])
 		  ifTrue: [ 0 ]
 		  ifFalse: [ aHeaderList contentLength ]
+]
+
+{ #category : 'private' }
+H2ClientStream >> stopGathering [
+
+	super stopGathering.
+	pendingHeaders ifNotEmpty: [ self announce ]
 ]
 
 { #category : 'receiving' }
