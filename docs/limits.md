@@ -23,7 +23,7 @@ What the other side can fill:
 | Limit | Default | When it is reached |
 | --- | --- | --- |
 | `maximumStreams` | 100 | the stream is refused |
-| `maximumHeaderListSize` | 65,536 bytes | the stream ends |
+| `maximumHeaderListSize` | 65,536 bytes | the stream ends, or the client gets the answer of `H2Server>>largeHeadersAnswer:` |
 | `maximumContinuations` | 64 frames for one block of headers | the connection ends |
 | `maximumSettings` | 32 entries in one SETTINGS frame | the connection ends |
 | `streamWindow` | 262,144 bytes | the other side has to wait; the connection or the stream ends if it does not |
@@ -91,8 +91,9 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | A few bytes that stand for many headers ([CVE-2016-6581](https://nvd.nist.gov/vuln/detail/CVE-2016-6581)) | `maximumHeaderListSize`, counted while the block is read |
 | Tiny windows ([CVE-2019-9511](https://nvd.nist.gov/vuln/detail/CVE-2019-9511)) | `smallFrames` |
 | WINDOW_UPDATE frames without an end | `nuisances`, after ten of them for each stream and each DATA frame that was sent |
-| Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances` |
+| Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances`. One PING for each DATA frame that was sent is free, for some clients measure the network so |
 | SETTINGS frames full of entries ([CVE-2020-11080](https://nvd.nist.gov/vuln/detail/CVE-2020-11080)) | `maximumSettings`, and `nuisances` for those that move the windows of all streams |
+| Changes of the keys of TLS without an end | the records without data are counted. A connection with too many of them ends |
 | Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `stallSeconds` and `stallBytes` |
 | Large bodies that are announced and never come | `maximumConnectionBodyBytes` |
 | Silence, or one byte now and then | the times above, and `stallBytes` |

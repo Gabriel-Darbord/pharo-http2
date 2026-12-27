@@ -54,7 +54,8 @@ Metacello new
 
 This loads the client, the server and the tools of the inspector, without the
 tests. The other groups are `client`, `server`, `hpack` (the compression of
-headers alone), `tests`, `checks` and `all`.
+headers alone), `TLS` (connections with TLS, for a program that speaks another
+protocol), `tests`, `checks` and `all`.
 
 TLS uses OpenSSL 3 or 1.1. The virtual machine of Pharo brings one. On Linux,
 the one of the system is used first.
@@ -82,10 +83,10 @@ it.
 
 - [Client](docs/client.md): requests, bodies as streams, trailers, cancelling,
   time limits, and connections that end
-- [Server](docs/server.md): handlers, bodies as streams, stopping, and what is
-  different from `ZnServer`
-- [TLS](docs/tls.md): certificates, authorities, and servers that only know
-  HTTP/1.1
+- [Server](docs/server.md): handlers, bodies as streams, streams without Zinc,
+  stopping, and what is different from `ZnServer`
+- [TLS](docs/tls.md): certificates of servers and of clients, their renewal,
+  authorities, and servers that only know HTTP/1.1
 - [Limits](docs/limits.md): what a stranger can ask of your image, and the
   defaults
 - [HTTP/2 or Zinc](docs/zinc.md): when HTTP/1.1 is enough, with measurements
