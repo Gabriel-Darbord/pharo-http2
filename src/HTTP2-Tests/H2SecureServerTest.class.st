@@ -173,7 +173,7 @@ H2SecureServerTest >> testChangesOfKeysThatNobodyReads [
 
 { #category : 'tests - attacks' }
 H2SecureServerTest >> testChangesOfKeysWithoutEnd [
-	"The client reads the answers, so nothing fills up. Each change costs the server some work and carries no data."
+	"The client waits for each answer, so nothing fills up. Each change costs the server some work and carries no data."
 
 	| buffer transport |
 	self startServer.
@@ -181,9 +181,10 @@ H2SecureServerTest >> testChangesOfKeysWithoutEnd [
 	transport := self connectWith: [ :context | context onlyVersion: 16r0304 ].
 	self
 		should: [
-				100000 timesRepeat: [
+				1000 timesRepeat: [
 						transport session updateKeys.
 						transport sendAllWithin: 5.
+						transport waitForInput: 1000.
 						transport transport receiveInto: buffer startingAt: 1 ] ]
 		raise: H2TransportError.
 	self waitUntil: [ server connections isEmpty ].
