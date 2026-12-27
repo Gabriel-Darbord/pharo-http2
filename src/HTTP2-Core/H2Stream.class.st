@@ -43,7 +43,8 @@ Class {
 		'timeLimit',
 		'trailersBlock',
 		'sent',
-		'received'
+		'received',
+		'isGathering'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -67,7 +68,7 @@ H2Stream >> atEnd [
 H2Stream >> canWrite [
 	"Whether I have something to write that my own window allows."
 
-	(id isNil or: [ self isClosed ]) ifTrue: [ ^ false ].
+	(id isNil or: [ isGathering or: [ self isClosed ] ]) ifTrue: [ ^ false ].
 	pendingHeaders ifNotEmpty: [ ^ true ].
 	sendQueue isNotEmpty ifTrue: [ ^ sendWindow > 0 ].
 	^ isSendingDone and: [ isLocalEnded not ]
@@ -234,7 +235,7 @@ H2Stream >> initializeConnection: aConnection [
 	receiveQueue := H2ByteQueue new.
 	pendingHeaders := OrderedCollection new: 1.
 	receivedSize := unreturnedCredit := 0.
-	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := false.
+	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := isGathering := false.
 	startedAt := Time millisecondClockValue.
 	received := H2Progress new.
 	sent := H2Progress new
@@ -433,6 +434,15 @@ H2Stream >> sendHeaders: headers endStream: aBoolean [
 			isSendingDone := aBoolean ]
 ]
 
+{ #category : 'sending' }
+H2Stream >> sendTogether: aBlock [
+	"What the block sends goes to the network when the block ends, and not after each message. Headers, a small body and trailers then cost one write instead of three. When my queue is full, all goes out from then on, for else nobody would make room. Answers the value of the block."
+
+	isGathering ifTrue: [ ^ aBlock value ].
+	isGathering := true.
+	^ aBlock ensure: [ connection lock critical: [ self stopGathering ] ]
+]
+
 { #category : 'accessing' }
 H2Stream >> sendWindow [
 	"How many bytes the other side accepts now. SETTINGS can make it negative."
@@ -470,6 +480,15 @@ H2Stream >> stateName [
 	^ isRemoteEnded
 		  ifTrue: [ 'half-closed (remote)' ]
 		  ifFalse: [ 'open' ]
+]
+
+{ #category : 'private' }
+H2Stream >> stopGathering [
+
+	isGathering ifFalse: [ ^ self ].
+	isGathering := false.
+	sent restart.
+	connection streamCanWrite: self
 ]
 
 { #category : 'receiving' }
@@ -531,7 +550,7 @@ H2Stream >> unsentSize [
 H2Stream >> waitingSince [
 	"When the other side did enough for the last time while I waited for it, or nil when I do not wait. A body whose window is open only waits for the network and for the other streams."
 
-	sendQueue isNotEmpty ifTrue: [
+	(sendQueue isNotEmpty and: [ isGathering not ]) ifTrue: [
 			^ sendWindow > 0
 				  ifTrue: [ sent at max: connection takenAt ]
 				  ifFalse: [ sent at ] ].
@@ -545,7 +564,11 @@ H2Stream >> when: conditionBlock send: aBlock [
 	| isSent |
 	isSendingDone ifTrue: [ self error: 'The message is already complete' ].
 	isSent := changed
-		          when: [ failure isNotNil or: conditionBlock ]
+		          when: [
+				          failure isNotNil or: [
+						          conditionBlock value or: [
+								          self stopGathering.
+								          false ] ] ]
 		          do: [
 				          failure isNil and: [
 						          sendQueue isEmpty ifTrue: [ sent restart ].

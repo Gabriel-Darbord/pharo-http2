@@ -775,6 +775,27 @@ H2ServerConnectionTest >> testPing [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testPingsForWhatWasSent [
+	"Who measures the network with a PING for each DATA frame can go on for ever, and who sends more cannot."
+
+	limits
+		nuisances: 5;
+		nuisancesPerSecond: 0.
+	self serveHello.
+	1 to: 99 by: 2 do: [ :each |
+			self ask: each.
+			self assertHelloOn: each.
+			peer send: (H2PingFrame payload: #[ 1 2 3 4 5 6 7 8 ]).
+			self assert: (peer next: H2PingFrame) isAcknowledgment ].
+	self deny: connection isEnding.
+	"The connection may be over before the last of them is sent."
+	[ 200 timesRepeat: [ peer send: (H2PingFrame payload: #[ 1 2 3 4 5 6 7 8 ]) ] ]
+		on: H2TransportError
+		do: [ :error | error return ].
+	self assertGoAway: H2ErrorCode enhanceYourCalm
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testRapidReset [
 	"CVE-2023-44487. The first SETTINGS counts too."
 
@@ -814,6 +835,58 @@ H2ServerConnectionTest >> testRecentFrames [
 	self
 		assert: (connection recentFrames select: [ :each | each streamId = 1 ] thenCollect: [ :each | each typeName ])
 		equals: #( 'HEADERS' 'HEADERS' 'DATA' )
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testSendTogether [
+	"Nothing goes out before the end of the block, and the end needs no frame of its own."
+
+	| frame waiting |
+	waiting := nil.
+	self serve: [ :stream |
+			stream sendTogether: [
+					stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+					stream write: 'Hello' asByteArray.
+					(Delay forMilliseconds: 50) wait.
+					waiting := stream unsentSize.
+					stream finishSending ] ].
+	self ask: 1.
+	self assert: peer nextHeaders equals: { (':status' -> '200') }.
+	frame := peer next: H2DataFrame.
+	self assert: frame bytes equals: 'Hello' asByteArray.
+	self assert: frame isEndOfStream.
+	self assert: waiting equals: 5
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testSendTogetherIsNoStall [
+	"The client waits for the handler, and not the other way round."
+
+	limits stallSeconds: 0.05.
+	self serve: [ :stream |
+			stream sendTogether: [
+					stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+					stream write: 'Hel' asByteArray.
+					(Delay forMilliseconds: 300) wait.
+					stream write: 'lo' asByteArray.
+					stream finishSending ] ].
+	self ask: 1.
+	self assertHelloOn: 1
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testSendTogetherMoreThanTheQueue [
+	"The handler must not wait for room that nobody makes."
+
+	limits sendBufferSize: 1000.
+	self serve: [ :stream |
+			stream sendTogether: [
+					stream sendHeaders: { (HPACKHeader name: ':status' value: '200') } endStream: false.
+					stream write: (ByteArray new: 100000 withAll: 7).
+					stream finishSending ] ].
+	self ask: 1.
+	self assert: peer nextHeaders equals: { (':status' -> '200') }.
+	self assert: (peer nextBodyOn: 1) equals: (ByteArray new: 100000 withAll: 7)
 ]
 
 { #category : 'tests' }
