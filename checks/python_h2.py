@@ -87,18 +87,11 @@ class Peer:
         self.window, self.connection_window = window, connection_window
         self.streams = {}
         self.wake = asyncio.Event()
+        self.has_changed_settings = False
         self.is_over = False
 
     async def run(self):
         self.h2.initiate_connection()
-        settings = h2.settings.SettingCodes
-        self.h2.update_settings(
-            {
-                settings.INITIAL_WINDOW_SIZE: self.window,
-                settings.MAX_FRAME_SIZE: log_uniform(self.rng, 16384, 2**24 - 1),
-                settings.HEADER_TABLE_SIZE: self.rng.choice([0, 100, 4096, 65536]),
-            }
-        )
         self.h2.increment_flow_control_window(self.connection_window - 65535)
         writing = asyncio.create_task(self.write())
         try:
@@ -119,8 +112,25 @@ class Peer:
             await writing
             self.writer.close()
 
+    def change_settings(self):
+        """Once the first SETTINGS frame is acknowledged. When there are two on their way, h2 takes
+        the first acknowledgment for both, and then refuses what the other side may still send."""
+        if self.has_changed_settings:
+            return
+        self.has_changed_settings = True
+        settings = h2.settings.SettingCodes
+        self.h2.update_settings(
+            {
+                settings.INITIAL_WINDOW_SIZE: self.window,
+                settings.MAX_FRAME_SIZE: log_uniform(self.rng, 16384, 2**24 - 1),
+                settings.HEADER_TABLE_SIZE: self.rng.choice([0, 100, 4096, 65536]),
+            }
+        )
+
     def handle(self, event):
         match event:
+            case h2.events.SettingsAcknowledged():
+                self.change_settings()
             case h2.events.RequestReceived() | h2.events.ResponseReceived():
                 stream = self.streams.setdefault(event.stream_id, Stream(event.stream_id))
                 stream.headers = event.headers
