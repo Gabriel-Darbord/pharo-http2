@@ -55,6 +55,17 @@ H2TLSSessionTest >> testChoosesHTTP2AmongOthers [
 ]
 
 { #category : 'tests' }
+H2TLSSessionTest >> testDataInBuffersThatItFills [
+	"Each buffer is as large as the record, or a part of it, so nothing tells that the record was read to its end. Such data is still data."
+
+	self finishHandshake.
+	#( 100 200 250 ) do: [ :size |
+			| data |
+			data := ByteArray new: size withAll: 7.
+			H2TLSRecordCount maximumWithoutData + 10 timesRepeat: [ self assert: (self send: data from: client to: server) equals: data ] ]
+]
+
+{ #category : 'tests' }
 H2TLSSessionTest >> testProtocolAndVersion [
 
 	self finishHandshake.

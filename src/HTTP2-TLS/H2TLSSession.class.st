@@ -126,13 +126,14 @@ H2TLSSession >> crypto [
 
 { #category : 'data' }
 H2TLSSession >> decryptInto: aByteArray startingAt: start count: count [
-	"Answers the number of bytes, at most that of one record. 0 means that more has to come from the server first, or that it has ended."
+	"Answers the number of bytes, at most that of one record. 0 means that more has to come from the server first, or that it has ended.
+	A record is counted when it is read to its end. A reader often asks for exactly what is left of it, so only OpenSSL knows then."
 
 	^ self attempt: [ :address |
 			  | read |
 			  read := self ssl read: address into: self buffer count: (count min: buffer size).
 			  read > 0 ifTrue: [
-					  (read < count or: [ read = buffer size ]) ifTrue: [ received noteData ].
+					  (read < count or: [ (self ssl unreadCountOf: address) = 0 ]) ifTrue: [ received noteData ].
 					  aByteArray
 						  replaceFrom: start
 						  to: start + read - 1

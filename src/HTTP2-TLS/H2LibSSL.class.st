@@ -193,6 +193,13 @@ H2LibSSL >> shutdown: ssl [
 	^ self ffiCall: #( int SSL_shutdown #( void * ssl ) )
 ]
 
+{ #category : 'connection' }
+H2LibSSL >> unreadCountOf: ssl [
+	"The bytes of the current record that were not read yet."
+
+	^ self ffiCall: #( int SSL_pending #( void * ssl ) )
+]
+
 { #category : 'context - certificate' }
 H2LibSSL >> useCertificate: certificate context: context [
 
