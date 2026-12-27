@@ -83,7 +83,9 @@ H2ServerConnection >> handle: aStream [
 
 	[ server handleStream: aStream ] ensure: [
 			aStream releaseRoom.
-			lock critical: [ runningCount := runningCount - 1 ] ]
+			lock critical: [
+					aStream handlerIsOver.
+					runningCount := runningCount - 1 ] ]
 ]
 
 { #category : 'initialization' }
@@ -105,6 +107,13 @@ H2ServerConnection >> isIdle: anInteger [
 H2ServerConnection >> isOverNow [
 
 	server connectionIsOver: self
+]
+
+{ #category : 'accessing' }
+H2ServerConnection >> largeHeadersAnswer [
+	"The headers that answer a request with too many of them, or nil."
+
+	^ server largeHeadersAnswer
 ]
 
 { #category : 'streams' }
@@ -188,4 +197,16 @@ H2ServerConnection >> startHandlerOf: aStream [
 		H2StreamError signalCode: H2ErrorCode refusedStream text: 'The requests hold too many bytes' streamId: aStream id ].
 	runningCount := runningCount + 1.
 	self fork: [ self handle: aStream ] at: server handlerPriority named: 'request'
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> tell: aBlock thatIsAbandoned: aStream because: aFailure [
+	"The block can terminate the handler. So it waits for the lock first, and goes before the handler: that one is then in the middle of nothing."
+
+	self
+		fork: [
+				lock critical: [ ].
+				server tell: aBlock about: aFailure of: aStream ]
+		at: server handlerPriority + 1
+		named: 'abandoned request'
 ]

@@ -700,8 +700,7 @@ H2Connection >> receiveHeaders: aFrame [
 	| stream |
 	aFrame headers: (self decode: aFrame).
 	stream := (self streamForHeaders: aFrame) ifNil: [ ^ self ].
-	aFrame headers ifNil: [
-		H2StreamError signalCode: H2ErrorCode enhanceYourCalm text: 'The headers are too large' streamId: aFrame streamId ].
+	aFrame headers ifNil: [ ^ stream receiveLargeHeadersEndStream: aFrame isEndOfStream ].
 	aFrame dependsOnItself ifTrue: [ H2StreamError protocolError: 'A stream depends on itself' streamId: aFrame streamId ].
 	[ stream receiveHeaders: aFrame headers endStream: aFrame isEndOfStream ]
 		on: H2MalformedMessage

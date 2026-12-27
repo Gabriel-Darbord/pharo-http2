@@ -101,6 +101,34 @@ H2ServerConnectionTest >> readSlowly: anInteger [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> reasonAfter: aBlock handling: handlerBlock [
+	"Why a stream is abandoned, whose handler waits for ever once handlerBlock is over. aBlock ends it. The handler is terminated, as in the comment of H2ServerStream."
+
+	| reason told isUnwound started |
+	told := Semaphore new.
+	started := Semaphore new.
+	isUnwound := Semaphore new.
+	self serve: [ :stream |
+			| handler |
+			handler := Processor activeProcess.
+			stream whenAbandoned: [ :failure |
+					reason := failure.
+					handler terminate.
+					told signal ].
+			[
+				handlerBlock value: stream.
+				started signal.
+				Semaphore new wait ] ensure: [ isUnwound signal ] ].
+	self ask: 1.
+	self waitFor: started.
+	aBlock cull: (connection streamAt: 1).
+	self waitFor: told.
+	self waitFor: isUnwound.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ]).
+	^ reason
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> repeat: aBlock until: conditionBlock [
 	"Every few milliseconds, for some seconds at most. Answers whether the condition came true."
 
@@ -127,11 +155,7 @@ H2ServerConnectionTest >> serve: aBlock [
 	"The block gets each stream. The settings have been exchanged when this returns."
 
 	self startServing: aBlock.
-	peer sendClientPreface.
-	peer sendSettings: #(  ).
-	peer next: H2SettingsFrame.
-	[ (peer next: H2SettingsFrame) isAcknowledgment ] whileFalse.
-	peer send: H2SettingsFrame acknowledgment
+	self shakeHands
 ]
 
 { #category : 'helpers' }
@@ -163,6 +187,17 @@ H2ServerConnectionTest >> setUp [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> shakeHands [
+	"The settings have been exchanged when this returns."
+
+	peer sendClientPreface.
+	peer sendSettings: #(  ).
+	peer next: H2SettingsFrame.
+	[ (peer next: H2SettingsFrame) isAcknowledgment ] whileFalse.
+	peer send: H2SettingsFrame acknowledgment
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> startServing: aBlock [
 
 	| ends |
@@ -174,12 +209,61 @@ H2ServerConnectionTest >> startServing: aBlock [
 	connection startAt: Processor userInterruptPriority
 ]
 
+{ #category : 'helpers' }
+H2ServerConnectionTest >> status: aString [
+
+	^ { (HPACKHeader name: ':status' value: aString) }
+]
+
 { #category : 'running' }
 H2ServerConnectionTest >> tearDown [
 
 	peer ifNotNil: [ peer close ].
 	connection ifNotNil: [ connection stop ].
 	super tearDown
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testAbandonedAfterTheTimeLimit [
+
+	| reason |
+	reason := self reasonAfter: [ :stream | stream timeLimit: 30 ] handling: [ :stream |  ].
+	self assert: reason class equals: H2Timeout.
+	self assertReset: H2ErrorCode cancel on: 1
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testAbandonedBeforeSomebodyAsks [
+
+	| told |
+	told := Semaphore new.
+	self serve: [ :stream |
+			stream cancel.
+			stream whenAbandoned: [ told signal ].
+			told wait ].
+	self ask: 1.
+	self assertReset: H2ErrorCode cancel on: 1.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ])
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testAbandonedByTheClient [
+
+	| reason |
+	reason := self
+		          reasonAfter: [ peer send: (H2ResetFrame streamId: 1 code: H2ErrorCode cancel) ]
+		          handling: [ :stream | stream sendHeaders: (self status: '200') endStream: false ].
+	self assert: reason code equals: H2ErrorCode cancel.
+	self ask: 3.
+	self assert: peer nextHeaders equals: { (':status' -> '200') }
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testAbandonedWhenTheClientLeaves [
+
+	| reason |
+	reason := self reasonAfter: [ peer transport close ] handling: [ :stream |  ].
+	self assert: reason isNotNil
 ]
 
 { #category : 'tests' }
@@ -248,6 +332,25 @@ H2ServerConnectionTest >> testClientLeaves [
 	peer close.
 	self assert: (connection waitUntilOver: 3000).
 	self assertEmpty: connection streams
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testCompleteAnswerIsNotAbandoned [
+	"The handler answers before the body has come. The stream then ends with NO_ERROR, and the handler still works."
+
+	| isAbandoned goOn |
+	isAbandoned := false.
+	goOn := Semaphore new.
+	self serve: [ :stream |
+			stream whenAbandoned: [ isAbandoned := true ].
+			self answerHelloOn: stream.
+			goOn wait ].
+	self post: 1.
+	self assertHelloOn: 1.
+	self assertReset: H2ErrorCode noError on: 1.
+	(Delay forMilliseconds: 50) wait.
+	self deny: isAbandoned.
+	goOn signal
 ]
 
 { #category : 'tests' }
@@ -539,11 +642,88 @@ H2ServerConnectionTest >> testHeadersTooLarge [
 ]
 
 { #category : 'tests' }
+H2ServerConnectionTest >> testHeadersTooLargeGetAnAnswer [
+	"No handler runs, and the rest of the request is ignored."
+
+	limits maximumHeaderListSize: 1000.
+	self startServing: [ :stream | self answerHelloOn: stream ].
+	server largeHeadersAnswer: (self status: '431').
+	self shakeHands.
+	peer sendHeaders: self requestHeaders , { ('large' -> (String new: 900 withAll: $a)) } on: 1 endStream: true.
+	self assert: peer nextHeaders equals: { (':status' -> '431') }.
+	peer sendHeaders: self requestHeaders , { ('large' -> (String new: 900 withAll: $a)) } on: 3 endStream: false.
+	self assert: peer nextHeaders equals: { (':status' -> '431') }.
+	self assertReset: H2ErrorCode noError on: 3.
+	peer sendData: #[ 1 2 3 ] on: 3 endStream: true.
+	self ask: 5.
+	self assertHelloOn: 5
+]
+
+{ #category : 'tests' }
 H2ServerConnectionTest >> testIdleConnectionEnds [
 
 	limits idleSeconds: 0.05.
 	self serveHello.
 	self assertGoAway: H2ErrorCode noError
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptACompleteAnswer [
+
+	| interrupted |
+	interrupted := Semaphore new.
+	self serve: [ :stream |
+			self answerHelloOn: stream.
+			stream interruptWithHeaders: (self status: '504') trailers: #(  ).
+			interrupted signal ].
+	self ask: 1.
+	self assertHelloOn: 1.
+	self waitFor: interrupted
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptAfterTheHeaders [
+
+	| frame |
+	self
+		reasonAfter: [ :stream |
+				self assert: peer nextHeaders equals: { (':status' -> '200') }.
+				self assert: (peer next: H2DataFrame) bytes equals: #[ 1 2 3 ].
+				stream interruptWithHeaders: (self status: '504') trailers: { (HPACKHeader name: 'x-late' value: 'yes') } ]
+		handling: [ :stream |
+				stream sendHeaders: (self status: '200') endStream: false.
+				stream write: #[ 1 2 3 ] ].
+	frame := peer next: H2HeadersFrame.
+	self assert: frame isEndOfStream.
+	self assert: (peer headersIn: frame) equals: { ('x-late' -> 'yes') }
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptBeforeTheAnswer [
+
+	| reason |
+	reason := self
+		          reasonAfter: [ :stream |
+		          stream interruptWithHeaders: (self status: '504') trailers: { (HPACKHeader name: 'x-late' value: 'yes') } ]
+		          handling: [ :stream |  ].
+	self assert: reason messageText equals: 'The answer was interrupted'.
+	self assert: peer nextHeaders equals: { (':status' -> '504') }
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testInterruptInTheMiddleOfTheBody [
+	"Trailers after half a body would look like a whole answer."
+
+	limits sendBufferSize: 1000.
+	self serve: [ :stream |
+			stream sendHeaders: (self status: '200') endStream: false.
+			stream write: (ByteArray new: 100000) ].
+	self ask: 1.
+	self assert: peer nextHeaders equals: { (':status' -> '200') }.
+	self assert: (self repeat: [ ] until: [ (connection streamAt: 1) sendWindow = 0 ]).
+	(connection streamAt: 1) interruptWithHeaders: (self status: '504') trailers: #(  ).
+	self assertReset: H2ErrorCode cancel on: 1.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ])
 ]
 
 { #category : 'tests' }
@@ -835,6 +1015,21 @@ H2ServerConnectionTest >> testRecentFrames [
 	self
 		assert: (connection recentFrames select: [ :each | each streamId = 1 ] thenCollect: [ :each | each typeName ])
 		equals: #( 'HEADERS' 'HEADERS' 'DATA' )
+]
+
+{ #category : 'tests - abandoned' }
+H2ServerConnectionTest >> testSendAfterAnInterruption [
+
+	| failure |
+	self serve: [ :stream |
+			stream interruptWithHeaders: (self status: '504') trailers: #(  ).
+			[ self answerHelloOn: stream ]
+				on: H2StreamEnded
+				do: [ :error | failure := error messageText ] ].
+	self ask: 1.
+	self assert: peer nextHeaders equals: { (':status' -> '504') }.
+	self assert: (self repeat: [ ] until: [ connection runningCount = 0 ]).
+	self assert: failure equals: 'The answer was interrupted'
 ]
 
 { #category : 'tests' }
@@ -1169,4 +1364,10 @@ H2ServerConnectionTest >> testWrongPreface [
 	self startServing: [ :stream | stream cancel ].
 	peer sendBytes: 'GET / HTTP/1.1' asByteArray.
 	self assertGoAway: H2ErrorCode protocolError
+]
+
+{ #category : 'helpers' }
+H2ServerConnectionTest >> waitFor: aSemaphore [
+
+	self deny: (aSemaphore waitTimeoutSeconds: 5)
 ]

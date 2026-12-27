@@ -17,6 +17,11 @@ Each request runs in a process of its own, so a slow one does not hold the other
 
 A handler gets the whole body, as with ZnServer. With streamsBodies: true it runs as soon as the headers are here, and the entity is a ZnStreamingEntity. For an answer that is written piece by piece, use an H2WritingEntity. For trailers, see H2CurrentStream.
 
+Another protocol on top of HTTP/2 needs no Zinc. With #onStream: a block gets the H2ServerStream of each request, and does all with it:
+
+	server onStream: [ :stream |
+		stream sendHeaders: { HPACKHeader name: ':status' value: '204' } endStream: true ]
+
 #stop lets the running requests finish, and #stopNow does not. My limits are an H2ServerLimits.
 "
 Class {
@@ -33,7 +38,9 @@ Class {
 		'certificates',
 		'certificateWatch',
 		'certificateErrorHandler',
-		'handshakeErrorHandler'
+		'handshakeErrorHandler',
+		'streamHandler',
+		'largeHeadersAnswer'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -48,6 +55,13 @@ H2Server class >> on: anInteger certificate: aFileReferenceOrString key: another
 				   certificateFile: aFileReferenceOrString keyFile: anotherFileReferenceOrString;
 				   yourself);
 		  yourself
+]
+
+{ #category : 'requests' }
+H2Server >> answerStream: aStream [
+
+	streamHandler ifNotNil: [ ^ streamHandler value: aStream ].
+	self withDynamicVariablesDo: [ self executeOneRequestResponseOn: aStream ]
 ]
 
 { #category : 'private - TLS' }
@@ -105,7 +119,7 @@ H2Server >> handleStream: aStream [
 	"Whatever happens, the stream ends. My connection sends this in a process of its own for each request."
 
 	[
-		[ H2CurrentStream value: aStream during: [ self withDynamicVariablesDo: [ self executeOneRequestResponseOn: aStream ] ] ]
+		[ H2CurrentStream value: aStream during: [ self answerStream: aStream ] ]
 			on: Error
 			do: [ :error |
 					self debugMode ifTrue: [ error pass ].
@@ -141,6 +155,27 @@ H2Server >> initialize [
 	connectionsLock := H2Lock new.
 	budget := H2Budget new.
 	streamsBodies := false
+]
+
+{ #category : 'testing' }
+H2Server >> keepsBodies [
+	"Whether a handler starts only when the whole body is here."
+
+	^ (streamsBodies or: [ streamHandler isNotNil ]) not
+]
+
+{ #category : 'options' }
+H2Server >> largeHeadersAnswer [
+	"The HPACKHeaders that answer a request whose headers are larger than my limits allow, or nil."
+
+	^ largeHeadersAnswer
+]
+
+{ #category : 'options' }
+H2Server >> largeHeadersAnswer: headers [
+	"The HPACKHeaders that answer a request whose headers are larger than my limits allow. They are the whole answer, and no handler runs. With nil, as at first, such a stream is reset."
+
+	largeHeadersAnswer := headers
 ]
 
 { #category : 'accessing' }
@@ -201,12 +236,12 @@ H2Server >> makeRoomFor: aStream [
 	| room size |
 	aStream isWithoutBody ifTrue: [ ^ true ].
 	room := H2Room ofConnection: aStream connection budget ofServer: budget limits: limits.
-	room keepsBody: streamsBodies not.
+	room keepsBody: self keepsBodies.
 	aStream room: room.
 	size := aStream request contentLength.
-	streamsBodies
-		ifTrue: [ size := (size ifNil: [ limits streamWindow ]) min: (limits streamWindow min: limits maximumConnectionBodyBytes) ]
-		ifFalse: [ (size isNil or: [ size > limits maximumConnectionBodyBytes ]) ifTrue: [ size := 0 ] ].
+	room keepsBody
+		ifTrue: [ (size isNil or: [ size > limits maximumConnectionBodyBytes ]) ifTrue: [ size := 0 ] ]
+		ifFalse: [ size := (size ifNil: [ limits streamWindow ]) min: (limits streamWindow min: limits maximumConnectionBodyBytes) ].
 	^ room promise: size
 ]
 
@@ -252,6 +287,13 @@ H2Server >> onRequest: aBlock [
 	"The block gets a ZnRequest and answers a ZnResponse. The same as #onRequestRespond:."
 
 	self onRequestRespond: aBlock
+]
+
+{ #category : 'options' }
+H2Server >> onStream: aBlock [
+	"For a protocol of its own on top of HTTP/2. The block gets the H2ServerStream of each request as soon as its headers are here, in a process of its own, and does all with it: no delegate, no authenticator and no ZnRequest take part. When the block ends without a whole answer, the stream is reset. nil goes back to requests of Zinc."
+
+	streamHandler := aBlock
 ]
 
 { #category : 'requests' }

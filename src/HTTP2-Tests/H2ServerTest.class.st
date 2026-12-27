@@ -165,6 +165,18 @@ H2ServerTest >> testCurrentServerAndAddress [
 	self assert: (client get: '/') contents equals: ('{1} 127.0.0.1' format: { server port })
 ]
 
+{ #category : 'tests - streams' }
+H2ServerTest >> testErrorInAbandonedBlock [
+	"The error of a user must end nothing but its own block."
+
+	server onStream: [ :stream |
+			stream whenAbandoned: [ 1 / 0 ].
+			stream cancel ].
+	self should: [ client get: '/' ] raise: H2StreamEnded.
+	server onStream: nil.
+	self assert: (client get: '/b') contents equals: '/b'
+]
+
 { #category : 'tests' }
 H2ServerTest >> testGet [
 
@@ -277,6 +289,38 @@ H2ServerTest >> testNotModified [
 				yourself ].
 	self assert: (client get: '/') code equals: 304.
 	self assert: client isConnected
+]
+
+{ #category : 'tests - streams' }
+H2ServerTest >> testOnStream [
+	"The block gets the stream before the body has come, and no Zinc takes part."
+
+	| response |
+	server onStream: [ :stream |
+			| size bytes |
+			bytes := ByteArray new: 100.
+			size := stream readInto: bytes startingAt: 1 count: 100.
+			stream sendTogether: [
+					stream
+						sendHeaders: {
+								(HPACKHeader name: ':status' value: '200').
+								(HPACKHeader name: 'x-path' value: stream request path) }
+						endStream: false;
+						write: (bytes first: size) reversed;
+						finishSending ] ].
+	response := client post: '/a' contents: #[ 1 2 3 ].
+	self assert: (response headers at: 'X-Path') equals: '/a'.
+	self assert: response contents equals: #[ 3 2 1 ]
+]
+
+{ #category : 'tests - streams' }
+H2ServerTest >> testOnStreamThatFails [
+	"The client hears of it at once, and the next request finds the server at work."
+
+	server onStream: [ :stream | 1 / 0 ].
+	self should: [ client get: '/' ] raise: H2StreamEnded.
+	server onStream: nil.
+	self assert: (client get: '/b') contents equals: '/b'
 ]
 
 { #category : 'tests - Zinc' }
@@ -568,6 +612,17 @@ H2ServerTest >> testStreamedBodies [
 			next nextPut: each.
 			self assert: in next equals: 255 - each ].
 	self assert: in atEnd
+]
+
+{ #category : 'tests - streams' }
+H2ServerTest >> testTimeLimitOfARequest [
+	"Also for a handler of Zinc."
+
+	server onRequest: [ :request |
+			H2CurrentStream value timeLimit: 50.
+			(Delay forSeconds: 1) wait.
+			ZnResponse ok: (ZnEntity text: 'Too late') ].
+	self should: [ client get: '/' ] raise: H2StreamEnded
 ]
 
 { #category : 'tests' }

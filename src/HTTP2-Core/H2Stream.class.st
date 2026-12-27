@@ -44,7 +44,8 @@ Class {
 		'trailersBlock',
 		'sent',
 		'received',
-		'isGathering'
+		'isGathering',
+		'isPartWritten'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -235,7 +236,7 @@ H2Stream >> initializeConnection: aConnection [
 	receiveQueue := H2ByteQueue new.
 	pendingHeaders := OrderedCollection new: 1.
 	receivedSize := unreturnedCredit := 0.
-	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := isGathering := false.
+	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := isGathering := isPartWritten := false.
 	startedAt := Time millisecondClockValue.
 	received := H2Progress new.
 	sent := H2Progress new
@@ -332,6 +333,14 @@ H2Stream >> printOn: aStream [
 		nextPut: $)
 ]
 
+{ #category : 'private' }
+H2Stream >> queueHeaders: headers endStream: aBoolean [
+	"The lock is held."
+
+	pendingHeaders addLast: headers.
+	isSendingDone := aBoolean
+]
+
 { #category : 'receiving' }
 H2Stream >> readInto: aByteArray startingAt: anInteger count: count [
 	"Waits until there is a byte. Answers how many there were, and 0 only at the end of the body. Signals H2StreamEnded when the body ends before it is complete."
@@ -373,6 +382,13 @@ H2Stream >> receiveData: aFrame [
 H2Stream >> receiveHeaders: headers endStream: aBoolean [
 
 	self subclassResponsibility
+]
+
+{ #category : 'frames' }
+H2Stream >> receiveLargeHeadersEndStream: aBoolean [
+	"There were more headers than my limits allow, so nobody has kept them."
+
+	H2StreamError signalCode: H2ErrorCode enhanceYourCalm text: 'The headers are too large' streamId: id
 ]
 
 { #category : 'frames' }
@@ -429,9 +445,7 @@ H2Stream >> resetWith: aFailure [
 H2Stream >> sendHeaders: headers endStream: aBoolean [
 	"The headers are HPACKHeaders. With true there is no body and there are no trailers."
 
-	self when: [ true ] send: [
-			pendingHeaders addLast: headers.
-			isSendingDone := aBoolean ]
+	self when: [ true ] send: [ self queueHeaders: headers endStream: aBoolean ]
 ]
 
 { #category : 'sending' }
@@ -454,6 +468,14 @@ H2Stream >> sendWindow [
 H2Stream >> signalClosed [
 
 	H2StreamError signalCode: H2ErrorCode streamClosed text: 'A frame came after the end of the stream' streamId: id
+]
+
+{ #category : 'private' }
+H2Stream >> signalNotSent [
+	"Why nothing more can be sent."
+
+	isSendingDone ifTrue: [ self error: 'The message is already complete' ].
+	failure signalAgain
 ]
 
 { #category : 'frames' }
@@ -508,6 +530,7 @@ H2Stream >> takeInto: aByteArray startingAt: anInteger count: count [
 
 { #category : 'accessing' }
 H2Stream >> timeLimit: milliseconds [
+	"I end so many milliseconds after I began, whatever happens. Who still reads or writes then gets an H2Timeout, and the other side a RST_STREAM. nil sets no limit."
 
 	timeLimit := milliseconds
 ]
@@ -562,22 +585,22 @@ H2Stream >> when: conditionBlock send: aBlock [
 	"The failure is signaled once the lock is free, for its handlers are code of the user."
 
 	| isSent |
-	isSendingDone ifTrue: [ self error: 'The message is already complete' ].
 	isSent := changed
 		          when: [
-				          failure isNotNil or: [
-						          conditionBlock value or: [
-								          self stopGathering.
-								          false ] ] ]
+				          isSendingDone or: [
+						          failure isNotNil or: [
+								          conditionBlock value or: [
+										          self stopGathering.
+										          false ] ] ] ]
 		          do: [
-				          failure isNil and: [
+				          (isSendingDone or: [ failure isNotNil ]) not and: [
 						          sendQueue isEmpty ifTrue: [ sent restart ].
 						          aBlock value.
 						          connection streamCanWrite: self.
 						          true ] ]
 		          within: nil
 		          ifTimedOut: [ false ].
-	isSent ifFalse: [ failure signalAgain ]
+	isSent ifFalse: [ self signalNotSent ]
 ]
 
 { #category : 'private' }
@@ -635,7 +658,8 @@ H2Stream >> write: aByteArray startingAt: anInteger count: count [
 					| size |
 					size := count - written min: limit - sendQueue size.
 					sendQueue nextPutAll: aByteArray startingAt: anInteger + written count: size.
-					written := written + size ] ]
+					written := written + size.
+					isPartWritten := written < count ] ]
 ]
 
 { #category : 'frames' }

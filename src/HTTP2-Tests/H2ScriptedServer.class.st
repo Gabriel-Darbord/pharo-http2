@@ -8,7 +8,8 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'handler',
-		'ended'
+		'ended',
+		'largeHeadersAnswer'
 	],
 	#category : 'HTTP2-Tests-Peers',
 	#package : 'HTTP2-Tests',
@@ -63,8 +64,26 @@ H2ScriptedServer >> initialize [
 	ended := OrderedCollection new
 ]
 
+{ #category : 'accessing' }
+H2ScriptedServer >> largeHeadersAnswer [
+
+	^ largeHeadersAnswer
+]
+
+{ #category : 'accessing' }
+H2ScriptedServer >> largeHeadersAnswer: headers [
+
+	largeHeadersAnswer := headers
+]
+
 { #category : 'connections' }
 H2ScriptedServer >> makeRoomFor: aStream [
 
 	^ true
+]
+
+{ #category : 'connections' }
+H2ScriptedServer >> tell: aBlock about: anError of: anObject [
+
+	aBlock cull: anError cull: anObject
 ]
