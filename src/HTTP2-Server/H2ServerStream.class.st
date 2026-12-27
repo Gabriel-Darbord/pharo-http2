@@ -34,6 +34,13 @@ H2ServerStream >> atEnd [
 	^ super atEnd
 ]
 
+{ #category : 'accessing' }
+H2ServerStream >> clientCertificate [
+	"What the client has shown, an H2TLSCertificate, or nil."
+
+	^ connection clientCertificate
+]
+
 { #category : 'room for the body' }
 H2ServerStream >> countUnpacked: count [
 	"The compressed body has become so many bytes more."

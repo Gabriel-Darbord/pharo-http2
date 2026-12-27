@@ -7,8 +7,8 @@ I have the numbers that a frame uses to say why a stream or a connection ends (R
 Class {
 	#name : 'H2ErrorCode',
 	#superclass : 'Object',
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
 

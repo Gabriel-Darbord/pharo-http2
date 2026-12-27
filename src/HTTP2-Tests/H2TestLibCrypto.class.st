@@ -13,11 +13,11 @@ Class {
 
 { #category : 'certificates' }
 H2TestLibCrypto >> addCommonName: bytes size: size to: name [
-	"0x1001 is MBSTRING_ASC."
+	"0x1000 is MBSTRING_UTF8."
 
 	^ self
 		  addField: 'CN'
-		  type: 16r1001
+		  type: 16r1000
 		  bytes: bytes
 		  size: size
 		  to: name
@@ -41,22 +41,10 @@ H2TestLibCrypto >> endOf: certificate [
 	^ self ffiCall: #( void * X509_getm_notAfter #( void * certificate ) )
 ]
 
-{ #category : 'input and output' }
-H2TestLibCrypto >> freeBIO: bio [
-
-	^ self ffiCall: #( int BIO_free #( void * bio ) )
-]
-
 { #category : 'certificates' }
 H2TestLibCrypto >> freeExtension: extension [
 
 	^ self ffiCall: #( void X509_EXTENSION_free #( void * extension ) )
-]
-
-{ #category : 'keys' }
-H2TestLibCrypto >> freeKey: key [
-
-	^ self ffiCall: #( void EVP_PKEY_free #( void * key ) )
 ]
 
 { #category : 'keys' }
@@ -161,12 +149,6 @@ H2TestLibCrypto >> startKeyGeneration: context [
 H2TestLibCrypto >> startOf: certificate [
 
 	^ self ffiCall: #( void * X509_getm_notBefore #( void * certificate ) )
-]
-
-{ #category : 'certificates' }
-H2TestLibCrypto >> subjectOf: certificate [
-
-	^ self ffiCall: #( void * X509_get_subject_name #( void * certificate ) )
 ]
 
 { #category : 'certificates' }

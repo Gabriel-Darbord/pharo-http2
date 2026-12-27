@@ -12,6 +12,20 @@ Class {
 }
 
 { #category : 'connection' }
+H2TestLibSSL >> serverNameOf: ssl type: type [
+	"What the client told. Can be null."
+
+	^ self ffiCall: #( void * SSL_get_servername #( void * ssl , int type ) )
+]
+
+{ #category : 'connection' }
+H2TestLibSSL >> shakeHands: ssl [
+	"Sends a change of the keys that is under way."
+
+	^ self ffiCall: #( int SSL_do_handshake #( void * ssl ) )
+]
+
+{ #category : 'connection' }
 H2TestLibSSL >> updateKeys: ssl type: type [
 	"With type 1, the other side must change its keys too. Only TLS 1.3 has this."
 

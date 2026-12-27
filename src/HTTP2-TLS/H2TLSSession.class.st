@@ -5,14 +5,16 @@ I am one side of TLS on one connection. I only compute: I never touch the networ
 	count := session takeOutputInto: buffer. ""to be sent""
 	session receive: bytes count: bytes size.
 
-Once #handshake answers true, #applicationProtocol tells what both sides speak. Then #encrypt:from:count: and #decryptInto:startingAt:count: do the work, with #takeOutputInto: and #receive:count: on the side of the network. H2TLSTransport does all this.
+Once #handshake answers true, #applicationProtocol tells what both sides speak, and #peerCertificate who the other side is. Then #encrypt:from:count: and #decryptInto:startingAt:count: do the work, with #takeOutputInto: and #receive:count: on the side of the network. H2TLSTransport does all this.
 
 OpenSSL works for me, with two buffers in memory (BIO) in the place of a socket. Reading can also make output: TLS answers some messages by itself, for example when the other side changes its keys.
 
 A process can encrypt while another one decrypts. An SSL of OpenSSL is not made for two processes at once, so each of my messages has OpenSSL for itself while it computes, and never waits meanwhile. After a failure I signal the same error each time. Once I am freed, I signal H2TransportError.
 
 - context: kept, because the handshake calls the block that my context gave to OpenSSL;
-- failure: the first error, never signaled itself.
+- failure: the first error, never signaled itself;
+- received: counts what comes, because the other side could change its keys without end, see H2TLSRecordCount;
+- buffer: for one record of data, made when the first one comes or goes.
 "
 Class {
 	#name : 'H2TLSSession',
@@ -25,7 +27,8 @@ Class {
 		'buffer',
 		'isEstablished',
 		'hasEnded',
-		'failure'
+		'failure',
+		'received'
 	],
 	#category : 'HTTP2-TLS-TLS',
 	#package : 'HTTP2-TLS',
@@ -79,6 +82,13 @@ H2TLSSession >> attempt: aBlock [
 ]
 
 { #category : 'private' }
+H2TLSSession >> buffer [
+	"For one record of data. The handshake does not need it. Whoever asks has OpenSSL for itself."
+
+	^ buffer ifNil: [ buffer := ByteArray new: self class maxRecordSize ]
+]
+
+{ #category : 'private' }
 H2TLSSession >> checkFailure [
 
 	failure ifNotNil: [ failure signalAgain ]
@@ -94,11 +104,14 @@ H2TLSSession >> checkProtocol [
 
 { #category : 'private' }
 H2TLSSession >> countOf: result [
+	"When OpenSSL wants to read, it has worked through all that came."
 
 	| error |
 	result > 0 ifTrue: [ ^ result ].
 	error := self ssl errorOfConnection: handle address result: result.
-	error = self wantsRead ifTrue: [ ^ 0 ].
+	error = self wantsRead ifTrue: [
+			received isExcessive ifTrue: [ failure := self failureText: self excessText ].
+			^ 0 ].
 	error = self hasNoMore
 		ifTrue: [ hasEnded := true ]
 		ifFalse: [ failure := self failureFor: self crypto firstError ].
@@ -117,8 +130,9 @@ H2TLSSession >> decryptInto: aByteArray startingAt: start count: count [
 
 	^ self attempt: [ :address |
 			  | read |
-			  read := self ssl read: address into: buffer count: (count min: buffer size).
+			  read := self ssl read: address into: self buffer count: (count min: buffer size).
 			  read > 0 ifTrue: [
+					  (read < count or: [ read = buffer size ]) ifTrue: [ received noteData ].
 					  aByteArray
 						  replaceFrom: start
 						  to: start + read - 1
@@ -133,7 +147,7 @@ H2TLSSession >> encrypt: aByteArray from: start count: count [
 
 	| written |
 	written := self attempt: [ :address |
-			           buffer
+			           self buffer
 				           replaceFrom: 1
 				           to: count
 				           with: aByteArray
@@ -151,11 +165,24 @@ H2TLSSession >> end [
 ]
 
 { #category : 'private' }
-H2TLSSession >> failureFor: error [
+H2TLSSession >> excessText [
 
-	^ self failureText: (isEstablished
-			   ifTrue: [ 'TLS failed: ' ]
-			   ifFalse: [ 'The TLS handshake failed: ' ]) , (self crypto textOfError: error)
+	^ 'The other side sends too many messages of TLS without data'
+]
+
+{ #category : 'private' }
+H2TLSSession >> failureFor: error [
+	"Only the handshake checks a certificate. OpenSSL says which rule it breaks, but not in its error."
+
+	| result |
+	isEstablished ifTrue: [ ^ self failureText: 'TLS failed: ' , (self crypto textOfError: error) ].
+	(self isProtocolRefusal: error) ifTrue: [ ^ self protocolFailure ].
+	result := context isVerifying
+		          ifTrue: [ self ssl verifyResultOfConnection: handle address ]
+		          ifFalse: [ 0 ].
+	^ self failureText: (result = 0
+			   ifTrue: [ 'The TLS handshake failed: ' , (self crypto textOfError: error) ]
+			   ifFalse: [ self refusalText: result ])
 ]
 
 { #category : 'private' }
@@ -207,7 +234,7 @@ H2TLSSession >> initialize [
 
 	super initialize.
 	isEstablished := hasEnded := false.
-	buffer := ByteArray new: self class maxRecordSize
+	received := H2TLSRecordCount new
 ]
 
 { #category : 'initialization' }
@@ -234,6 +261,13 @@ H2TLSSession >> isFree [
 	"Whether the memory of OpenSSL has been given back"
 
 	^ handle isNil or: [ handle isFree ]
+]
+
+{ #category : 'private' }
+H2TLSSession >> isProtocolRefusal: error [
+	"Whether the handshake failed because the two sides speak no common protocol."
+
+	^ self subclassResponsibility
 ]
 
 { #category : 'private' }
@@ -264,6 +298,19 @@ H2TLSSession >> outputSize [
 				  ifFalse: [ self crypto pendingCountOf: output ] ]
 ]
 
+{ #category : 'accessing' }
+H2TLSSession >> peerCertificate [
+	"What the other side has shown, an H2TLSCertificate, or nil. Ask once the handshake is finished. It has been checked then, unless the settings of a client accept any certificate."
+
+	^ self whileOpen: [ :address |
+			  | session certificate |
+			  session := self ssl sessionOf: address.
+			  certificate := session isNull
+				                 ifTrue: [ session ]
+				                 ifFalse: [ self ssl certificateOfSession: session ].
+			  certificate isNull ifFalse: [ H2TLSCertificate at: certificate ] ]
+]
+
 { #category : 'private' }
 H2TLSSession >> prepareSide [
 	"What only one side needs. Answers what is wrong, or nil."
@@ -280,7 +327,15 @@ H2TLSSession >> protocolFailure [
 { #category : 'network' }
 H2TLSSession >> receive: aByteArray count: count [
 
+	received add: aByteArray size: count.
 	self whileOpen: [ :address | self crypto write: input from: aByteArray count: count ]
+]
+
+{ #category : 'private' }
+H2TLSSession >> refusalText: verifyResult [
+	"Why the certificate of the other side is refused."
+
+	^ self subclassResponsibility
 ]
 
 { #category : 'private' }

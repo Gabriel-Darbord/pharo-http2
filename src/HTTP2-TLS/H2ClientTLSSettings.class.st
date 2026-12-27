@@ -54,15 +54,13 @@ H2ClientTLSSettings >> certificateAuthoritiesFile: aFileReferenceOrString [
 
 { #category : 'private' }
 H2ClientTLSSettings >> fileStamps [
-	"The environment can name another directory."
+	"The environment can name other authorities of the system."
 
-	^ super fileStamps copyWith: (certificateAuthoritiesFile ifNil: [ H2SystemRoots directory ])
-]
-
-{ #category : 'private' }
-H2ClientTLSSettings >> files [
-
-	^ super files copyWith: (certificateAuthoritiesFile ifNil: [ H2SystemRoots file ])
+	| file |
+	file := certificateAuthoritiesFile ifNil: [ H2SystemRoots file ].
+	^ super fileStamps , {
+		  (file ifNotNil: [ (H2TLSPem file: file) stamp ]).
+		  (certificateAuthoritiesFile ifNil: [ H2SystemRoots directory ]) }
 ]
 
 { #category : 'initialization' }

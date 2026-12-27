@@ -8,8 +8,8 @@ I am the superclass of all errors that this library signals to its users.
 Class {
 	#name : 'H2Error',
 	#superclass : 'Error',
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
 

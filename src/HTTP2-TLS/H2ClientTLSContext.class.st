@@ -41,7 +41,7 @@ H2ClientTLSContext >> loadAuthoritiesFile: file directory: directory [
 	path := file ifNil: [ directory ].
 	^ self
 		  problem: ('The certificate authorities cannot be read from {1}' format: { path asString })
-		  withFile: path
+		  with: (H2TLSPem file: path)
 		  unlessSucceeds: [ self ssl loadAuthoritiesFile: (self asPath: file) directory: (self asPath: directory) context: self address ]
 ]
 
@@ -95,16 +95,4 @@ H2ClientTLSContext >> noRootsText [
 H2ClientTLSContext >> prepareSide [
 
 	^ self loadAuthorities
-]
-
-{ #category : 'constants' }
-H2ClientTLSContext >> verifyNone [
-
-	^ 0
-]
-
-{ #category : 'constants' }
-H2ClientTLSContext >> verifyPeer [
-
-	^ 1
 ]

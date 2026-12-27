@@ -12,6 +12,7 @@ An H2TLSSession does the TLS and never waits. I move the bytes between it and an
 HTTP/2 says itself when a message is complete. So I do not tell a connection that was cut from one that ended well.
 
 - isInputLeft: whether the network had something when I last looked;
+- incoming, outgoing: buffers, small until something large comes or goes;
 - outgoing: encrypted bytes that still have to leave, from outgoingStart to outgoingEnd.
 "
 Class {
@@ -101,6 +102,17 @@ H2TLSTransport >> endBefore: aBlock [
 		aBlock value ] ensure: [ session free ]
 ]
 
+{ #category : 'private' }
+H2TLSTransport >> grown: aByteArray [
+	"A buffer for a whole record. TLS adds some bytes to it."
+
+	| size |
+	size := H2TLSSession maxRecordSize + 1024.
+	^ aByteArray size < size
+		  ifTrue: [ ByteArray new: size ]
+		  ifFalse: [ aByteArray ]
+]
+
 { #category : 'handshake' }
 H2TLSTransport >> handshakeWithin: seconds [
 
@@ -117,6 +129,7 @@ H2TLSTransport >> hasOutgoing [
 	"Whether there are encrypted bytes to send. Takes them from the session, when those taken before have left."
 
 	outgoingStart > outgoingEnd ifTrue: [
+			outgoingEnd = outgoing size ifTrue: [ outgoing := self grown: outgoing ].
 			outgoingStart := 1.
 			outgoingEnd := session takeOutputInto: outgoing ].
 	^ outgoingStart <= outgoingEnd
@@ -124,17 +137,15 @@ H2TLSTransport >> hasOutgoing [
 
 { #category : 'initialization' }
 H2TLSTransport >> initializeTransport: anH2SocketTransport session: anH2TLSSession [
-	"A record is a little larger than the data in it."
+	"A handshake is a few kilobytes, so the two buffers start small, and grow the first time they are full. Many clients that stop in the handshake then cost little."
 
-	| size |
 	self initialize.
 	transport := anH2SocketTransport.
 	session := anH2TLSSession.
 	sending := Semaphore forMutualExclusion.
 	isInputLeft := false.
-	size := H2TLSSession maxRecordSize + 1024.
-	incoming := ByteArray new: size.
-	outgoing := ByteArray new: size.
+	incoming := ByteArray new: 2048.
+	outgoing := ByteArray new: 4096.
 	outgoingStart := 1.
 	outgoingEnd := 0
 ]
@@ -150,6 +161,12 @@ H2TLSTransport >> isOpen [
 H2TLSTransport >> isSecure [
 
 	^ true
+]
+
+{ #category : 'accessing' }
+H2TLSTransport >> peerCertificate [
+
+	^ session peerCertificate
 ]
 
 { #category : 'opening' }
@@ -170,6 +187,7 @@ H2TLSTransport >> receive [
 	count := transport receiveInto: incoming startingAt: 1.
 	isInputLeft := count > 0.
 	isInputLeft ifTrue: [ session receive: incoming count: count ].
+	count = incoming size ifTrue: [ incoming := self grown: incoming ].
 	^ isInputLeft
 ]
 

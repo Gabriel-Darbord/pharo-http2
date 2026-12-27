@@ -54,6 +54,13 @@ H2ServerConnection >> checkTimes [
 	lock critical: [ (self is: lastCallAt olderThan: 1) ifTrue: [ self refuseNewStreams ] ]
 ]
 
+{ #category : 'accessing' }
+H2ServerConnection >> clientCertificate [
+	"What the client has shown, an H2TLSCertificate, or nil. The settings of the server say whether a client is asked, see H2ServerTLSSettings."
+
+	^ transport peerCertificate
+]
+
 { #category : 'ending' }
 H2ServerConnection >> drain [
 
@@ -117,6 +124,18 @@ H2ServerConnection >> newStreamFor: streamId [
 	stream := H2ServerStream on: self.
 	self open: stream as: streamId.
 	^ stream
+]
+
+{ #category : 'running' }
+H2ServerConnection >> prepareTransport [
+	"The server hears why a client did not come through the handshake of TLS, unless this side ended it."
+
+	[ super prepareTransport ]
+		on: H2ConnectionOver , H2ConnectionError , H2TransportError
+		do: [ :error |
+				(failure isNil or: [ failure code ~= H2ErrorCode noError ]) ifTrue: [
+					server handshakeOf: self failedBecause: (failure ifNil: [ error ]) ].
+				error pass ]
 ]
 
 { #category : 'running' }

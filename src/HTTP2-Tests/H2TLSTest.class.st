@@ -226,12 +226,3 @@ H2TLSTest >> testZincLogEvents [
 	#( 'Connection Accepted 127.0.0.1' 'Request Read' 'Response Written' 'GET /' ) do: [ :each |
 		self assert: (texts anySatisfy: [ :text | text includesSubstring: each ]) ]
 ]
-
-{ #category : 'helpers' }
-H2TLSTest >> waitUntil: aBlock [
-
-	| start |
-	start := Time millisecondClockValue.
-	[ aBlock value or: [ (Time millisecondsSince: start) > 5000 ] ] whileFalse: [ (Delay forMilliseconds: 10) wait ].
-	self assert: aBlock value
-]

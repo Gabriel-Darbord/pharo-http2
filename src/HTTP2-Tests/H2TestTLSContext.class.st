@@ -1,17 +1,20 @@
 "
-I am the server side of TLS for a server that does not speak HTTP/2, or that is old.
+I am the server side of TLS for a server that does not speak HTTP/2, that is old, or that is strange.
 
-	H2TestTLSContext certificate: anH2TestCertificate answering: #refused newestVersion: 16r0304
+	H2TestTLSContext certificate: anH2TestCertificate answering: #refused newestVersion: 16r0304.
+	H2TestTLSContext settings: anH2ServerTLSSettings answering: #none newestVersion: 16r0303
 
-- protocolAnswer: #refused ends the handshake with a client that asks for h2, #none says nothing about it;
+- answerBlock: runs in the middle of the handshake, when a client offers h2, and answers the number that OpenSSL gets. #refused ends the handshake, #none says nothing about the protocol, and #chosen takes h2. Another client gets http/1.1;
+- callback: what OpenSSL calls;
 - newestVersion: 16r0304 is TLS 1.3, 16r0303 is TLS 1.2, 16r0302 is TLS 1.1.
 "
 Class {
 	#name : 'H2TestTLSContext',
 	#superclass : 'H2ServerTLSContext',
 	#instVars : [
-		'protocolAnswer',
-		'newestVersion'
+		'newestVersion',
+		'callback',
+		'answerBlock'
 	],
 	#category : 'HTTP2-Tests-TLS',
 	#package : 'HTTP2-Tests',
@@ -21,39 +24,66 @@ Class {
 { #category : 'instance creation' }
 H2TestTLSContext class >> certificate: anH2TestCertificate answering: aSymbol newestVersion: anInteger [
 
-	^ self basicNew initializeCertificate: anH2TestCertificate answering: aSymbol newestVersion: anInteger
+	^ self
+		  settings: (H2ServerTLSSettings new
+				   certificateFile: anH2TestCertificate file keyFile: anH2TestCertificate keyFile;
+				   yourself)
+		  answering: aSymbol
+		  newestVersion: anInteger
+]
+
+{ #category : 'instance creation' }
+H2TestTLSContext class >> settings: anH2ServerTLSSettings answering: aSymbol newestVersion: anInteger [
+	"SSL_TLSEXT_ERR_OK, SSL_TLSEXT_ERR_ALERT_FATAL and SSL_TLSEXT_ERR_NOACK"
+
+	| answer |
+	answer := {
+		          (#chosen -> 0).
+		          (#refused -> 2).
+		          (#none -> 3) } asDictionary at: aSymbol.
+	^ self settings: anH2ServerTLSSettings answeringWith: [ answer ] newestVersion: anInteger
+]
+
+{ #category : 'instance creation' }
+H2TestTLSContext class >> settings: anH2ServerTLSSettings answeringWith: aBlock newestVersion: anInteger [
+
+	^ self basicNew initializeSettings: anH2ServerTLSSettings answeringWith: aBlock newestVersion: anInteger
 ]
 
 { #category : 'private' }
 H2TestTLSContext >> choose: chosen size: chosenSize from: offered size: offeredSize [
-	"What is not h2 can only be http/1.1."
+	"The first name is h2, or it can only be http/1.1."
 
-	(self positionOfProtocolIn: (offered copyFrom: 1 to: offeredSize)) = 0 ifFalse: [
-			^ protocolAnswer = #refused
-				  ifTrue: [ self refuse ]
-				  ifFalse: [ self chooseNothing ] ].
+	| answer |
+	(H2ServerTLSContext positionOfProtocolIn: (offered copyFrom: 1 to: offeredSize)) = 0 ifFalse: [
+			answer := answerBlock value.
+			answer = 0 ifFalse: [ ^ answer ] ].
 	chosen pointerAt: 1 put: offered + 1.
-	chosenSize unsignedByteAt: 1 put: offeredSize - 1.
+	chosenSize unsignedByteAt: 1 put: (offered unsignedByteAt: 1).
 	^ 0
 ]
 
-{ #category : 'constants' }
-H2TestTLSContext >> chooseNothing [
-	"SSL_TLSEXT_ERR_NOACK"
+{ #category : 'private' }
+H2TestTLSContext >> chooseProtocols [
 
-	^ 3
+	callback := FFICallback
+		            signature:
+		            #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize #, void #* argument ) )
+		            block: [ :connection :chosen :chosenSize :offered :offeredSize :argument |
+				            self
+					            choose: chosen
+					            size: chosenSize
+					            from: offered
+					            size: offeredSize ].
+	self ssl setProtocolCallback: callback argument: ExternalAddress null context: self address
 ]
 
 { #category : 'initialization' }
-H2TestTLSContext >> initializeCertificate: anH2TestCertificate answering: aSymbol newestVersion: anInteger [
+H2TestTLSContext >> initializeSettings: anH2ServerTLSSettings answeringWith: aBlock newestVersion: anInteger [
 
-	protocolAnswer := aSymbol.
+	answerBlock := aBlock.
 	newestVersion := anInteger.
-	self
-		initializeSettings: (H2ServerTLSSettings new
-				 certificateFile: anH2TestCertificate file keyFile: anH2TestCertificate keyFile;
-				 yourself)
-		stamps: #(  )
+	self initializeSettings: anH2ServerTLSSettings stamps: #(  )
 ]
 
 { #category : 'sessions' }

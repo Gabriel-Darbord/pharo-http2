@@ -12,8 +12,8 @@ Class {
 		'socket',
 		'remoteAddress'
 	],
-	#category : 'HTTP2-Core-Transport',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Transport',
+	#package : 'HTTP2-Transport',
 	#tag : 'Transport'
 }
 
