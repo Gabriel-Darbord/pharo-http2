@@ -1,6 +1,6 @@
 # HTTP/2 for Pharo
 
-[![Pharo](https://img.shields.io/badge/Pharo-13--15-%23aac9ff.svg)](https://github.com/pharo-project/pharo)
+[![Pharo](https://img.shields.io/badge/Pharo-12--15-%23aac9ff.svg)](https://github.com/pharo-project/pharo)
 [![CI](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
 A client and a server for HTTP/2. With HTTP/1.1, each request that runs at the
