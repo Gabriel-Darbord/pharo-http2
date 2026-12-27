@@ -29,6 +29,28 @@ H2ClientConnectionTest >> assert: aStream failsUnprocessed: aBoolean [
 ]
 
 { #category : 'helpers' }
+H2ClientConnectionTest >> assertGatheringEndsAfter: aBlock [
+	"The connection ends while a stream gathers. Whoever then writes more than fits in the queue learns it, and does not wait. A refused request can go to another connection."
+
+	| stream failure done |
+	limits sendBufferSize: 1000.
+	self connect: #(  ).
+	stream := connection newStream.
+	done := Semaphore new.
+	[
+		stream sendTogether: [
+				stream sendHeaders: self requestHeaders endStream: false.
+				aBlock value.
+				[ stream write: (ByteArray new: 5000) ]
+					on: H2StreamEnded
+					do: [ :error | failure := error ] ].
+		done signal ] fork.
+	self deny: (done waitTimeoutMilliseconds: 3000).
+	self assert: failure isUnprocessed.
+	self assert: (connection takeRefusedStreams includes: stream)
+]
+
+{ #category : 'helpers' }
 H2ClientConnectionTest >> assertGoAway: aCode [
 
 	self assert: (H2ErrorCode nameOf: (peer next: H2GoAwayFrame) code) equals: (H2ErrorCode nameOf: aCode).
@@ -174,6 +196,39 @@ H2ClientConnectionTest >> testCancelBeforeTheServerKnows [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testConnectionEndsWhileAStreamGathers [
+
+	self assertGatheringEndsAfter: [ connection stop ]
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testDrainEndsAfterACancelledStreamWithoutAPlace [
+
+	| stream |
+	self connect: { (H2Settings maximumStreams -> 0) }.
+	stream := self get.
+	connection drain.
+	self deny: connection isEnding.
+	stream cancel.
+	self assertGoAway: H2ErrorCode noError
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testDrainFinishesAStreamThatGathers [
+
+	| stream |
+	self connect: #(  ).
+	stream := connection newStream.
+	stream sendTogether: [
+			stream sendHeaders: self requestHeaders endStream: false.
+			connection drain.
+			stream finishSending ].
+	self answer: 'Hello' on: 1.
+	self assert: (self bodyOf: stream) equals: 'Hello' asByteArray.
+	self assertGoAway: H2ErrorCode noError
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testDrainFinishesTheStreams [
 
 	| stream |
@@ -185,6 +240,40 @@ H2ClientConnectionTest >> testDrainFinishesTheStreams [
 	self answer: 'Hello' on: 1.
 	self assert: (self bodyOf: stream) equals: 'Hello' asByteArray.
 	self assertGoAway: H2ErrorCode noError
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testGatheringIsNoStall [
+	"The server cannot answer what it has not got."
+
+	| stream |
+	self connect: #(  ).
+	stream := connection newStream.
+	stream timeout: 200.
+	stream sendTogether: [
+			stream sendHeaders: self requestHeaders endStream: false.
+			(Delay forMilliseconds: 500) wait.
+			stream finishSending ].
+	peer next: H2HeadersFrame.
+	self answer: 'Hello' on: 1.
+	self assert: (self bodyOf: stream) equals: 'Hello' asByteArray
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testGatheringIsNotIdle [
+	"The connection has a request, although the server does not know it yet."
+
+	| stream |
+	limits idleSeconds: 0.2.
+	self connect: #(  ).
+	stream := connection newStream.
+	stream sendTogether: [
+			stream sendHeaders: self requestHeaders endStream: false.
+			(Delay forMilliseconds: 1000) wait.
+			stream finishSending ].
+	self assert: (peer next: H2HeadersFrame) streamId equals: 1.
+	self answer: 'Hello' on: 1.
+	self assert: (self bodyOf: stream) equals: 'Hello' asByteArray
 ]
 
 { #category : 'tests' }
@@ -353,6 +442,25 @@ H2ClientConnectionTest >> testSendTogetherMoreThanTheQueue [
 ]
 
 { #category : 'tests' }
+H2ClientConnectionTest >> testSendTogetherWithoutAPlace [
+	"The headers of the second stream wait for a place, not for the block. So they leave as soon as there is one, before those of the third."
+
+	| second |
+	self connect: { (H2Settings maximumStreams -> 1) }.
+	self get.
+	peer next: H2HeadersFrame.
+	second := connection newStream.
+	second sendHeaders: self requestHeaders endStream: false.
+	second sendTogether: [
+			second write: #[ 1 2 3 ].
+			peer sendSettings: { (H2Settings maximumStreams -> 5) }.
+			self waitUntil: [ second id isNotNil ].
+			self get.
+			self assert: (peer next: H2HeadersFrame) streamId equals: 3.
+			self assert: (peer next: H2HeadersFrame) streamId equals: 5 ]
+]
+
+{ #category : 'tests' }
 H2ClientConnectionTest >> testServerCannotOpenAStream [
 
 	self connect: #(  ).
@@ -370,6 +478,14 @@ H2ClientConnectionTest >> testServerLeaves [
 	peer close.
 	self assert: stream failsUnprocessed: false.
 	self assert: (connection waitUntilOver: 3000)
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testServerLeavesWhileAStreamGathers [
+
+	self assertGatheringEndsAfter: [
+			peer send: (H2GoAwayFrame lastStreamId: 0 code: H2ErrorCode noError text: '').
+			self waitUntil: [ connection isDraining ] ]
 ]
 
 { #category : 'tests' }
@@ -427,6 +543,21 @@ H2ClientConnectionTest >> testTimeLimit [
 	stream := self get.
 	stream timeLimit: 60.
 	self should: [ stream answer ] raise: H2Timeout
+]
+
+{ #category : 'tests' }
+H2ClientConnectionTest >> testTimeLimitWhileAStreamGathers [
+	"The limit counts also while the block takes its time."
+
+	| stream |
+	self connect: #(  ).
+	stream := connection newStream.
+	stream timeLimit: 60.
+	stream sendTogether: [
+			stream sendHeaders: self requestHeaders endStream: false.
+			self waitUntil: [ stream failure isNotNil ].
+			self should: [ stream finishSending ] raise: H2Timeout ].
+	self assert: self get id equals: 1
 ]
 
 { #category : 'tests' }
@@ -492,4 +623,14 @@ H2ClientConnectionTest >> testWrongContentLength [
 	self should: [ self bodyOf: stream ] raise: H2StreamEnded.
 	self assert: stream failure code equals: H2ErrorCode protocolError.
 	self assert: (peer next: H2ResetFrame) code equals: H2ErrorCode protocolError
+]
+
+{ #category : 'helpers' }
+H2ClientConnectionTest >> waitUntil: aBlock [
+	"For three seconds at most."
+
+	| start |
+	start := Time millisecondClockValue.
+	[ aBlock value or: [ (Time millisecondsSince: start) > 3000 ] ] whileFalse: [ (Delay forMilliseconds: 10) wait ].
+	self assert: aBlock value
 ]

@@ -7,7 +7,8 @@ I am a stream seen by the client: I send a request, and get its answer.
 
 - answer: the H2ResponseHeaders. The interim answers before them, those from 100 to 199, are dropped;
 - isBodyless: the request was HEAD, so that a content-length says nothing about my body;
-- isAnnounced: my connection knows that I have headers to send, and gives me a number;
+- isAnnounced: my connection knows that I have headers to send;
+- isHeld: I gathered when I got my headers, so they stay with me until I stop gathering;
 - exchange: the H2Exchange that I carry, or nil.
 "
 Class {
@@ -17,7 +18,8 @@ Class {
 		'answer',
 		'isBodyless',
 		'exchange',
-		'isAnnounced'
+		'isAnnounced',
+		'isHeld'
 	],
 	#category : 'HTTP2-Client-Requests',
 	#package : 'HTTP2-Client',
@@ -26,10 +28,11 @@ Class {
 
 { #category : 'private' }
 H2ClientStream >> announce [
-	"The numbers of the streams follow the order in which their headers leave. While I gather, others can go before me, so I take none."
+	"The numbers of the streams follow the order in which their headers leave. While I gather, others can go before me, so I take none. My connection knows me even so, for it looks at my times and tells me when it ends."
 
-	(isGathering or: [ isAnnounced ]) ifTrue: [ ^ self ].
+	isAnnounced ifTrue: [ ^ self ].
 	isAnnounced := true.
+	isHeld := isGathering.
 	connection streamHasHeaders: self
 ]
 
@@ -45,6 +48,13 @@ H2ClientStream >> beBodyless [
 	"The request is HEAD."
 
 	isBodyless := true
+]
+
+{ #category : 'frames' }
+H2ClientStream >> canWrite [
+	"Once I have a number, my headers must leave before those of the next stream, even when I gather what comes after them."
+
+	^ (id isNotNil and: [ self isClosed not and: [ pendingHeaders isNotEmpty ] ]) or: [ super canWrite ]
 ]
 
 { #category : 'frames' }
@@ -92,7 +102,14 @@ H2ClientStream >> hasAnswer [
 H2ClientStream >> initialize [
 
 	super initialize.
-	isBodyless := isAnnounced := false
+	isBodyless := isAnnounced := isHeld := false
+]
+
+{ #category : 'testing' }
+H2ClientStream >> isHeld [
+	"Whether my headers wait until I stop gathering."
+
+	^ isHeld
 ]
 
 { #category : 'frames' }
@@ -135,9 +152,13 @@ H2ClientStream >> sizeIn: aHeaderList [
 
 { #category : 'private' }
 H2ClientStream >> stopGathering [
+	"The server could not do anything for me until now."
 
 	super stopGathering.
-	pendingHeaders ifNotEmpty: [ self announce ]
+	isHeld ifFalse: [ ^ self ].
+	isHeld := false.
+	received restart.
+	connection streamIsGathered: self
 ]
 
 { #category : 'receiving' }
@@ -148,7 +169,9 @@ H2ClientStream >> stopReading [
 
 { #category : 'frames' }
 H2ClientStream >> waitingSince [
-	"Without a number I wait for a place. As long as the server works for the others, it can still give me one."
+	"Without a number I wait for a place. As long as the server works for the others, it can still give me one. While my headers are held, only somebody who reads waits."
 
-	^ id ifNil: [ received at max: connection servedAt ] ifNotNil: [ super waitingSince ]
+	id ifNotNil: [ ^ super waitingSince ].
+	isHeld ifTrue: [ ^ isReading ifTrue: [ received at ] ].
+	^ received at max: connection servedAt
 ]

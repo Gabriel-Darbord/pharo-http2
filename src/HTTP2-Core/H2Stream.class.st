@@ -530,7 +530,7 @@ H2Stream >> takeInto: aByteArray startingAt: anInteger count: count [
 
 { #category : 'accessing' }
 H2Stream >> timeLimit: milliseconds [
-	"I end so many milliseconds after I began, whatever happens. Who still reads or writes then gets an H2Timeout, and the other side a RST_STREAM. nil sets no limit."
+	"I end so many milliseconds after I began, whatever happens. Who still reads or writes then gets an H2Timeout, and the other side a RST_STREAM. nil sets no limit. On a client, my connection looks at the limit from the moment when I have headers."
 
 	timeLimit := milliseconds
 ]
@@ -582,7 +582,7 @@ H2Stream >> waitingSince [
 
 { #category : 'private' }
 H2Stream >> when: conditionBlock send: aBlock [
-	"The failure is signaled once the lock is free, for its handlers are code of the user."
+	"The failure is signaled once the lock is free, for its handlers are code of the user. When I stop gathering, my connection looks at me and can end me: then there is nothing to wait for."
 
 	| isSent |
 	isSent := changed
@@ -591,7 +591,7 @@ H2Stream >> when: conditionBlock send: aBlock [
 						          failure isNotNil or: [
 								          conditionBlock value or: [
 										          self stopGathering.
-										          false ] ] ] ]
+										          failure isNotNil ] ] ] ]
 		          do: [
 				          (isSendingDone or: [ failure isNotNil ]) not and: [
 						          sendQueue isEmpty ifTrue: [ sent restart ].

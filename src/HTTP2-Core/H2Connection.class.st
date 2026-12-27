@@ -960,6 +960,15 @@ H2Connection >> takenAt [
 ]
 
 { #category : 'running' }
+H2Connection >> tick [
+	"How long I wait for input before I look at the times again."
+
+	^ streams isEmpty
+		  ifTrue: [ self tickWithoutStreams ]
+		  ifFalse: [ self tickWithStreams ]
+]
+
+{ #category : 'running' }
 H2Connection >> tickWithStreams [
 	"How often I look at the times, in milliseconds."
 
@@ -984,9 +993,7 @@ H2Connection >> waitForInput [
 
 	self checkTimes.
 	isEnding ifTrue: [ H2ConnectionOver signal ].
-	transport waitForInput: (streams isEmpty
-			 ifTrue: [ self tickWithoutStreams ]
-			 ifFalse: [ self tickWithStreams ])
+	transport waitForInput: self tick
 ]
 
 { #category : 'ending' }

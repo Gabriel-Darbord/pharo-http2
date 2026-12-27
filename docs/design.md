@@ -32,7 +32,8 @@ memory. A body that a block or a stream gives can take its time, so its headers 
 same is true when a block gives the trailers.
 
 On a client, the numbers of the streams must follow the order in which their headers leave. So
-a stream gets its number when it stops gathering.
+a stream gets its number when it stops gathering. The connection knows the stream before that: its
+time limit counts, and it fails when the connection ends. A connection that drains waits for it.
 
 A process that sends a body puts bytes in the queue of its stream, and waits when the
 queue is full. A process that reads takes them from another queue, and only then the other
