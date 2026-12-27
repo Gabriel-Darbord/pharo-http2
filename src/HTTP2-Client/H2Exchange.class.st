@@ -49,16 +49,6 @@ H2Exchange class >> client: anH2Client request: aZnRequest [
 ]
 
 { #category : 'accessing' }
-H2Exchange class >> entityClassesInMemory [
-	"These can be written more than once, and nobody waits for their bytes."
-
-	^ {
-		  ZnStringEntity.
-		  ZnByteArrayEntity.
-		  ZnApplicationFormUrlEncodedEntity }
-]
-
-{ #category : 'accessing' }
 H2Exchange class >> maximumAttempts [
 	"How often a request can be sent in vain."
 
@@ -112,7 +102,7 @@ H2Exchange >> initializeClient: anH2Client request: aZnRequest [
 { #category : 'testing' }
 H2Exchange >> isBodyInMemory [
 
-	^ request hasEntity not or: [ self class entityClassesInMemory anySatisfy: [ :each | request entity isKindOf: each ] ]
+	^ request hasEntity not or: [ request entity isHeldInMemory ]
 ]
 
 { #category : 'testing' }

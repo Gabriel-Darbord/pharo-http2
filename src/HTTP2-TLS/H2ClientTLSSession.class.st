@@ -33,21 +33,6 @@ H2ClientTLSSession >> acceptsProtocol: aStringOrNil [
 ]
 
 { #category : 'private' }
-H2ClientTLSSession >> failureFor: error [
-	"Only the handshake checks a certificate."
-
-	| result |
-	isEstablished ifTrue: [ ^ super failureFor: error ].
-	(self crypto isNoProtocolError: error) ifTrue: [ ^ self protocolFailure ].
-	result := context isVerifying
-		          ifTrue: [ self ssl verifyResultOfConnection: handle address ]
-		          ifFalse: [ 0 ].
-	^ result = 0
-		  ifTrue: [ super failureFor: error ]
-		  ifFalse: [ self failureText: (self refusalText: result) ]
-]
-
-{ #category : 'private' }
 H2ClientTLSSession >> handshakeOn: address [
 
 	^ self ssl connect: address
@@ -73,6 +58,12 @@ H2ClientTLSSession >> isAddress [
 	^ parts size = 4 and: [ parts allSatisfy: [ :each | each isAllDigits ] ]
 ]
 
+{ #category : 'private' }
+H2ClientTLSSession >> isProtocolRefusal: error [
+
+	^ self crypto isNoProtocolError: error
+]
+
 { #category : 'constants' }
 H2ClientTLSSession >> neverCheckSubject [
 	"X509_CHECK_FLAG_NEVER_CHECK_SUBJECT. The names are in the subject alternative names, and Go and the browsers look only there."
@@ -92,13 +83,6 @@ H2ClientTLSSession >> offeredProtocols [
 	"The size of each name, then the name."
 
 	^ { protocol size } asByteArray , protocol asByteArray
-]
-
-{ #category : 'constants' }
-H2ClientTLSSession >> partialChain [
-	"X509_V_FLAG_PARTIAL_CHAIN. A certificate that the user trusts is trusted, also when it is not an authority. Go does the same."
-
-	^ 16r80000
 ]
 
 { #category : 'private' }
@@ -149,7 +133,7 @@ H2ClientTLSSession >> setServerName [
 	serverName ifEmpty: [ ^ nil ].
 	parameters := self ssl verifyParametersOfConnection: handle address.
 	self crypto
-		setFlags: self partialChain verifyParameters: parameters;
+		trustEachGivenCertificate: parameters;
 		setHostFlags: self neverCheckSubject + self noPartialWildcards verifyParameters: parameters.
 	bytes := serverName utf8Encoded.
 	isSet := self isAddress

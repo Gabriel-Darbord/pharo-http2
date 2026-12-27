@@ -15,11 +15,11 @@ Class {
 
 { #category : 'helpers' }
 H2ToolsTest >> paneOf: anObject [
-	"The inspector finds it by its pragma."
+	"The inspector finds it by its pragma. The message that it sends to build a pane has another name in Pharo 12."
 
 	^ (StInspectionCollector on: anObject) collectInspectionContexts
 		  detect: [ :each | each title = 'HTTP/2' ]
-		  ifFound: [ :context | context basicNewInspectionPresenter: context newPresenterBuilder ]
+		  ifFound: [ :context | anObject perform: context methodSelector with: context newPresenterBuilder ]
 		  ifNone: [ nil ]
 ]
 

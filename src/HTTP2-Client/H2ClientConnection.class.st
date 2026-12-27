@@ -9,6 +9,7 @@ The server says how many streams it takes at the same time. The others wait in t
 
 - nextId: the number of the next stream, always odd;
 - unopened: the streams that wait;
+- gathering: the streams that keep their headers until #sendTogether: ends. They take no place yet, but their times count, and they fail when I end;
 - servedAt: when the server last did something for one of my streams. Those that wait count their time from there.
 "
 Class {
@@ -19,7 +20,8 @@ Class {
 		'unopened',
 		'refused',
 		'answeredCount',
-		'servedAt'
+		'servedAt',
+		'gathering'
 	],
 	#category : 'HTTP2-Client-Requests',
 	#package : 'HTTP2-Client',
@@ -49,10 +51,17 @@ H2ClientConnection >> changeSetting: aNumber to: aValue [
 ]
 
 { #category : 'times' }
+H2ClientConnection >> checkIdle [
+	"A stream that gathers will soon need me."
+
+	gathering ifEmpty: [ super checkIdle ]
+]
+
+{ #category : 'times' }
 H2ClientConnection >> checkTimes [
 
 	super checkTimes.
-	lock critical: [ unopened copy do: [ :each | each checkTimes ] ]
+	lock critical: [ unopened , gathering do: [ :each | each checkTimes ] ]
 ]
 
 { #category : 'streams' }
@@ -64,7 +73,7 @@ H2ClientConnection >> countAnswer [
 { #category : 'ending' }
 H2ClientConnection >> endIfDrained [
 
-	unopened ifEmpty: [ super endIfDrained ]
+	(unopened isEmpty and: [ gathering isEmpty ]) ifTrue: [ super endIfDrained ]
 ]
 
 { #category : 'streams' }
@@ -92,6 +101,7 @@ H2ClientConnection >> initialize [
 	answeredCount := 0.
 	servedAt := openedAt.
 	unopened := OrderedCollection new.
+	gathering := OrderedCollection new.
 	refused := OrderedCollection new
 ]
 
@@ -99,7 +109,7 @@ H2ClientConnection >> initialize [
 H2ClientConnection >> isIdle [
 	"Whether nobody uses me."
 
-	^ streams isEmpty and: [ unopened isEmpty ]
+	^ streams isEmpty and: [ unopened isEmpty and: [ gathering isEmpty ] ]
 ]
 
 { #category : 'streams' }
@@ -147,9 +157,8 @@ H2ClientConnection >> noteService [
 
 { #category : 'streams' }
 H2ClientConnection >> openStreams [
-	"As many as the server takes. The process that reads can be in a long wait, and has to look at the times of the streams."
+	"As many as the server takes."
 
-	streams isEmpty ifTrue: [ transport wakeReader ].
 	[ unopened isNotEmpty and: [ streams size < self maximumStreams ] ] whileTrue: [
 			| stream |
 			stream := unopened removeFirst.
@@ -215,21 +224,32 @@ H2ClientConnection >> signalNotSupportedAfter: aFailure [
 
 { #category : 'streams' }
 H2ClientConnection >> streamHasHeaders: aStream [
-	"A server ends the connection when the headers of a stream come after those of a higher number (RFC 9113, 5.1.1). So the streams get their numbers in the order of their headers."
+	"A server ends the connection when the headers of a stream come after those of a higher number (RFC 9113, 5.1.1). So the streams get their numbers in the order of their headers. The process that reads can be in a long wait, and has to look at the times of the streams."
 
 	lock critical: [
 			aStream isClosed ifTrue: [ ^ self ].
 			isDraining ifTrue: [
 					refused add: aStream.
 					^ aStream failWith: self noMoreStreams ].
+			self isIdle ifTrue: [ transport wakeReader ].
+			aStream isHeld ifTrue: [ ^ gathering addLast: aStream ].
 			unopened addLast: aStream.
 			self openStreams ]
 ]
 
 { #category : 'streams' }
+H2ClientConnection >> streamIsGathered: aStream [
+	"Its headers can leave now. The lock is held. A stream that has failed is not among those that gather any more."
+
+	gathering remove: aStream ifAbsent: [ ^ self ].
+	unopened addLast: aStream.
+	self openStreams
+]
+
+{ #category : 'streams' }
 H2ClientConnection >> streamIsOver: aStream ignoring: aBoolean [
 
-	aStream id ifNil: [ unopened remove: aStream ifAbsent: [ ] ].
+	aStream id ifNil: [ ^ self unopenedStreamIsOver: aStream ].
 	super streamIsOver: aStream ignoring: aBoolean.
 	self openStreams
 ]
@@ -247,8 +267,9 @@ H2ClientConnection >> takeNoMoreBecause: aFailure [
 
 	| waiting |
 	isDraining := true.
-	waiting := unopened.
+	waiting := unopened , gathering.
 	unopened := OrderedCollection new.
+	gathering := OrderedCollection new.
 	refused addAll: waiting.
 	waiting do: [ :each | each failWith: aFailure ]
 ]
@@ -262,6 +283,23 @@ H2ClientConnection >> takeRefusedStreams [
 			  result := refused.
 			  refused := OrderedCollection new.
 			  result ]
+]
+
+{ #category : 'running' }
+H2ClientConnection >> tick [
+
+	^ self isIdle
+		  ifTrue: [ self tickWithoutStreams ]
+		  ifFalse: [ self tickWithStreams ]
+]
+
+{ #category : 'streams' }
+H2ClientConnection >> unopenedStreamIsOver: aStream [
+	"The server never knew it."
+
+	unopened remove: aStream ifAbsent: [ ].
+	gathering remove: aStream ifAbsent: [ ].
+	self endIfDrained
 ]
 
 { #category : 'accessing' }

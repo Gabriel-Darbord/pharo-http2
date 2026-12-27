@@ -28,6 +28,48 @@ When a client cancels a request, its handler runs until it reads or writes the n
 time, or until it ends. It counts for the limit of streams all that time. A handler that
 never ends stays for ever: the library cannot know that it is stuck.
 
+### When nobody waits for the answer
+
+A handler with long work can ask to be told, and end at once:
+
+```smalltalk
+server onRequest: [ :request |
+	| handler |
+	handler := Processor activeProcess.
+	H2CurrentStream value whenAbandoned: [ :reason | handler terminate ].
+	10 seconds wait.
+	ZnResponse ok: (ZnEntity text: 'Done') ]
+```
+
+The block runs once, in a process of its own, when the client has cancelled, when the
+connection has ended, or when a time limit is over. It gets the `H2StreamEnded` that says why.
+`terminate` runs the `ensure:` blocks of the handler. The block never starts after the handler
+has ended. The handler has not ended while the server still writes the `ZnResponse` that the
+block of `onRequest:` gave.
+
+### Time limits
+
+`H2CurrentStream value timeLimit: 5000` ends the stream 5000 milliseconds after it began. The
+client then gets no complete answer.
+
+To give it one, another process can end the answer:
+
+```smalltalk
+stream
+	interruptWithHeaders: { HPACKHeader name: ':status' value: '504' }
+	trailers: { HPACKHeader name: 'x-reason' value: 'time is over' }
+```
+
+- When nothing of the answer has left, the client gets these headers and no body. What
+  `sendTogether:` still gathers has not left.
+- When the answer has begun, it ends with these trailers.
+- The stream is reset when the client could take a part of the answer for all of it. This is so
+  without trailers, when a part of the body still waits to leave, and when the answer has a
+  `content-length`.
+- An answer that was already complete leaves as it is.
+
+What the handler sends afterwards signals `H2StreamEnded`.
+
 ## Bodies as streams
 
 A handler gets the whole body of a request, as with `ZnServer`. After
@@ -68,6 +110,44 @@ server onRequest: [ :request |
 exchange := client getAsync: '/'.
 exchange value.
 exchange trailers
+```
+
+## Streams without Zinc
+
+Another protocol on top of HTTP/2 needs no `ZnRequest` and no `ZnResponse`. A block can get
+the `H2ServerStream` of each request, and do all with it:
+
+```smalltalk
+server onStream: [ :stream |
+	| buffer count |
+	stream sendHeaders: { HPACKHeader name: ':status' value: '200' } endStream: false.
+	buffer := ByteArray new: 1000.
+	[ (count := stream readInto: buffer startingAt: 1 count: 1000) > 0 ] whileTrue: [
+		stream write: (buffer first: count) ].
+	stream finishSendingWithTrailers: { HPACKHeader name: 'x-result' value: 'good' } ].
+client := H2Client to: 'http://localhost:8080'.
+(client post: '/' contents: 'some text') contents utf8Decoded
+```
+
+- The block runs as soon as the headers have come, in a process of its own. `stream request`
+  has them.
+- It can answer before the request ends. It can also answer with headers alone, with
+  `sendHeaders:endStream: true`.
+- `sendTogether:` gathers what its block sends. A small answer is then one write to the
+  network and not three.
+- `resetWith:` ends the stream with an error code.
+- When the block ends without a whole answer, the stream is reset.
+- The delegate, the authenticator and the log of requests of Zinc take no part.
+
+`server onStream: nil` goes back to requests of Zinc.
+
+## Headers that are too large
+
+A request with headers larger than `maximumHeaderListSize` is reset. The server can also
+answer it, without a handler. It ignores the body and the trailers of such a request:
+
+```smalltalk
+server largeHeadersAnswer: { HPACKHeader name: ':status' value: '431' }
 ```
 
 ## Stopping

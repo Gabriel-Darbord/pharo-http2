@@ -27,6 +27,13 @@ H2TLSContext class >> settings: anH2TLSSettings stamps: anArray [
 	^ self basicNew initializeSettings: anH2TLSSettings stamps: anArray
 ]
 
+{ #category : 'constants' }
+H2TLSContext >> addChainCertificate [
+	"SSL_CTRL_CHAIN_CERT. With 1 for the number, the context keeps a reference of its own."
+
+	^ 89
+]
+
 { #category : 'accessing' }
 H2TLSContext >> address [
 
@@ -69,7 +76,9 @@ H2TLSContext >> initializeSettings: anH2TLSSettings stamps: anArray [
 	stamps := anArray.
 	H2OpenSSLLibrary version. "signals when there is none"
 	problem := H2OpenSSLLibrary critical: [ self open ].
-	problem ifNotNil: [ H2TLSError signal: problem ]
+	problem ifNotNil: [
+			handle free.
+			H2TLSError signal: problem ]
 ]
 
 { #category : 'testing' }
@@ -86,18 +95,43 @@ H2TLSContext >> isUsableWith: anArray [
 	^ handle isFree not and: [ stamps = anArray ]
 ]
 
+{ #category : 'testing' }
+H2TLSContext >> isVerifying [
+	"Whether the certificate of the other side is checked."
+
+	^ self subclassResponsibility
+]
+
+{ #category : 'private' }
+H2TLSContext >> loadAuthorities [
+	"Say whom the other side's certificate must come from."
+
+	self subclassResponsibility
+]
+
 { #category : 'private' }
 H2TLSContext >> loadCertificate [
+	"The first certificate is that of this side. The others are between it and its authority."
 
-	settings certificateFile ifNil: [ ^ nil ].
+	| certificate |
+	certificate := settings certificate ifNil: [ ^ nil ].
 	^ (self
-		   problem: ('The certificate cannot be read from {1}' format: { settings certificateFile asString })
-		   withFile: settings certificateFile
-		   unlessSucceeds: [ self ssl useCertificateChainFile: (self asPath: settings certificateFile) context: self address ]) ifNil: [
-			  self
-				  problem: ('The key cannot be read from {1}, or does not belong to the certificate' format: { settings keyFile asString })
-				  withFile: settings keyFile
-				  unlessSucceeds: [ self usePrivateKey ] ]
+		   problem: ('The certificate cannot be read from {1}' format: { certificate origin })
+		   with: certificate
+		   unlessSucceeds: [ self useCertificatesOf: certificate ]) ifNil: [ self loadKey: settings key ]
+]
+
+{ #category : 'private' }
+H2TLSContext >> loadKey: aKey [
+
+	^ self
+		  problem: ('The key cannot be read from {1}, or does not belong to the certificate' format: { aKey origin })
+		  with: aKey
+		  unlessSucceeds: [
+				  aKey valueWithAddress: [ :key |
+						  (self ssl useKey: key context: self address) = 1
+							  ifTrue: [ self ssl checkPrivateKeyOfContext: self address ]
+							  ifFalse: [ 0 ] ] ]
 ]
 
 { #category : 'private' }
@@ -128,13 +162,6 @@ H2TLSContext >> open [
 	^ self restrictProtocols ifNil: [ self prepareSide ifNil: [ self loadCertificate ] ]
 ]
 
-{ #category : 'constants' }
-H2TLSContext >> pemType [
-	"SSL_FILETYPE_PEM"
-
-	^ 1
-]
-
 { #category : 'private' }
 H2TLSContext >> prepareSide [
 	"What only one side needs. Answers what is wrong, or nil."
@@ -154,12 +181,13 @@ H2TLSContext >> problem: aString unlessSucceeds: aBlock [
 ]
 
 { #category : 'private' }
-H2TLSContext >> problem: aString withFile: aFileReferenceOrString unlessSucceeds: aBlock [
+H2TLSContext >> problem: aString with: aPemOrKey unlessSucceeds: aBlock [
 	"OpenSSL 3 gives no text when a file is missing."
 
-	^ aFileReferenceOrString asFileReference exists
-		  ifTrue: [ self problem: aString unlessSucceeds: aBlock ]
-		  ifFalse: [ '{1}: the file does not exist' format: { aString } ]
+	^ aPemOrKey obstacle ifNil: [ self problem: aString unlessSucceeds: aBlock ] ifNotNil: [ :obstacle |
+			  '{1}: {2}' format: {
+					  aString.
+					  obstacle } ]
 ]
 
 { #category : 'private' }
@@ -197,17 +225,31 @@ H2TLSContext >> tls12 [
 ]
 
 { #category : 'private' }
-H2TLSContext >> usePrivateKey [
-	"OpenSSL reads the password from memory that does not move. Without a password there is an empty one, or OpenSSL would ask for it on the terminal."
+H2TLSContext >> useCertificatesOf: anH2TLSPem [
 
-	| memory bytes |
-	bytes := self asCString: (settings keyPassword ifNil: [ '' ]).
-	memory := ExternalAddress allocate: bytes size.
-	^ [
-		  bytes withIndexDo: [ :each :index | memory unsignedByteAt: index put: each ].
-		  self ssl setPasswordData: memory context: self address.
-		  self ssl usePrivateKeyFile: (self asPath: settings keyFile) type: self pemType context: self address ] ensure: [
-			  self ssl setPasswordData: ExternalAddress null context: self address.
-			  1 to: bytes size do: [ :index | memory unsignedByteAt: index put: 0 ].
-			  memory free ]
+	| isFirst |
+	isFirst := true.
+	^ self crypto certificatesFrom: anH2TLSPem do: [ :certificate |
+			  isFirst
+				  ifTrue: [
+						  isFirst := false.
+						  self ssl useCertificate: certificate context: self address ]
+				  ifFalse: [
+						  self ssl
+							  controlContext: self address
+							  command: self addChainCertificate
+							  number: 1
+							  pointer: certificate ] ]
+]
+
+{ #category : 'constants' }
+H2TLSContext >> verifyNone [
+
+	^ 0
+]
+
+{ #category : 'constants' }
+H2TLSContext >> verifyPeer [
+
+	^ 1
 ]

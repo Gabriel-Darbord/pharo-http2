@@ -60,7 +60,8 @@ Class {
 		'isPeerLeaving',
 		'windowUpdatesLeft',
 		'sentSinceReceived',
-		'bodies'
+		'bodies',
+		'pingsLeft'
 	],
 	#classInstVars : [
 		'lastNumber'
@@ -75,6 +76,13 @@ H2Connection class >> batchSize [
 	"So many bytes go to the network at a time, or a frame more."
 
 	^ 65536
+]
+
+{ #category : 'accessing' }
+H2Connection class >> maximumPingsLeft [
+	"What I have sent long ago does not pay for a flood now."
+
+	^ 1000
 ]
 
 { #category : 'accessing' }
@@ -114,6 +122,13 @@ H2Connection class >> windowUpdatesPerFrame [
 	"So many WINDOW_UPDATE frames can come for each DATA frame that I send, and for each stream. A side that reads what it gets needs one or two."
 
 	^ 10
+]
+
+{ #category : 'frames' }
+H2Connection >> allowPing [
+	"Some programs send a PING when DATA has come, to measure how much is on its way: the time until my answer tells how fast the network is. On a fast network that is thousands of them each second."
+
+	pingsLeft := pingsLeft + 1 min: self class maximumPingsLeft
 ]
 
 { #category : 'windows' }
@@ -218,6 +233,14 @@ H2Connection >> checkTimes [
 H2Connection >> countNuisance [
 
 	nuisances spend ifFalse: [ H2ConnectionError enhanceYourCalm: 'Too many frames that lead to nothing' ]
+]
+
+{ #category : 'frames' }
+H2Connection >> countPing [
+	"One for each DATA frame that I send. The others lead to nothing."
+
+	pingsLeft = 0 ifTrue: [ ^ self countNuisance ].
+	pingsLeft := pingsLeft - 1
 ]
 
 { #category : 'windows' }
@@ -427,6 +450,7 @@ H2Connection >> initializeState [
 	work := Semaphore new.
 	writerDone := Semaphore new.
 	windowUpdatesLeft := self class windowUpdatesPerFrame.
+	pingsLeft := 0.
 	isFirstFrame := true.
 	isWriterIdle := isEstablished := isAcknowledged := isDraining := isPeerLeaving := isEnding := isOver := false
 ]
@@ -676,8 +700,7 @@ H2Connection >> receiveHeaders: aFrame [
 	| stream |
 	aFrame headers: (self decode: aFrame).
 	stream := (self streamForHeaders: aFrame) ifNil: [ ^ self ].
-	aFrame headers ifNil: [
-		H2StreamError signalCode: H2ErrorCode enhanceYourCalm text: 'The headers are too large' streamId: aFrame streamId ].
+	aFrame headers ifNil: [ ^ stream receiveLargeHeadersEndStream: aFrame isEndOfStream ].
 	aFrame dependsOnItself ifTrue: [ H2StreamError protocolError: 'A stream depends on itself' streamId: aFrame streamId ].
 	[ stream receiveHeaders: aFrame headers endStream: aFrame isEndOfStream ]
 		on: H2MalformedMessage
@@ -712,7 +735,7 @@ H2Connection >> receiveNext [
 { #category : 'frames' }
 H2Connection >> receivePing: aFrame [
 
-	self countNuisance.
+	self countPing.
 	self send: aFrame asAcknowledgment
 ]
 
@@ -937,6 +960,15 @@ H2Connection >> takenAt [
 ]
 
 { #category : 'running' }
+H2Connection >> tick [
+	"How long I wait for input before I look at the times again."
+
+	^ streams isEmpty
+		  ifTrue: [ self tickWithoutStreams ]
+		  ifFalse: [ self tickWithStreams ]
+]
+
+{ #category : 'running' }
 H2Connection >> tickWithStreams [
 	"How often I look at the times, in milliseconds."
 
@@ -961,9 +993,7 @@ H2Connection >> waitForInput [
 
 	self checkTimes.
 	isEnding ifTrue: [ H2ConnectionOver signal ].
-	transport waitForInput: (streams isEmpty
-			 ifTrue: [ self tickWithoutStreams ]
-			 ifFalse: [ self tickWithStreams ])
+	transport waitForInput: self tick
 ]
 
 { #category : 'ending' }
@@ -1027,7 +1057,9 @@ H2Connection >> writeControlFrames [
 { #category : 'writing' }
 H2Connection >> writeData: aByteArray of: aStream endStream: aBoolean [
 
-	self allowWindowUpdates.
+	self
+		allowWindowUpdates;
+		allowPing.
 	sendWindow := sendWindow - aByteArray size.
 	bodies add: aByteArray size.
 	self writeFrame: (H2DataFrame streamId: aStream id bytes: aByteArray endStream: aBoolean)

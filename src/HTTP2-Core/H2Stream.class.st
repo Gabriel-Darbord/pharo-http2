@@ -43,7 +43,9 @@ Class {
 		'timeLimit',
 		'trailersBlock',
 		'sent',
-		'received'
+		'received',
+		'isGathering',
+		'isPartWritten'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -67,7 +69,7 @@ H2Stream >> atEnd [
 H2Stream >> canWrite [
 	"Whether I have something to write that my own window allows."
 
-	(id isNil or: [ self isClosed ]) ifTrue: [ ^ false ].
+	(id isNil or: [ isGathering or: [ self isClosed ] ]) ifTrue: [ ^ false ].
 	pendingHeaders ifNotEmpty: [ ^ true ].
 	sendQueue isNotEmpty ifTrue: [ ^ sendWindow > 0 ].
 	^ isSendingDone and: [ isLocalEnded not ]
@@ -234,7 +236,7 @@ H2Stream >> initializeConnection: aConnection [
 	receiveQueue := H2ByteQueue new.
 	pendingHeaders := OrderedCollection new: 1.
 	receivedSize := unreturnedCredit := 0.
-	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := false.
+	isOpened := isSendingDone := isLocalEnded := isRemoteEnded := isQueued := isReading := isGathering := isPartWritten := false.
 	startedAt := Time millisecondClockValue.
 	received := H2Progress new.
 	sent := H2Progress new
@@ -331,6 +333,14 @@ H2Stream >> printOn: aStream [
 		nextPut: $)
 ]
 
+{ #category : 'private' }
+H2Stream >> queueHeaders: headers endStream: aBoolean [
+	"The lock is held."
+
+	pendingHeaders addLast: headers.
+	isSendingDone := aBoolean
+]
+
 { #category : 'receiving' }
 H2Stream >> readInto: aByteArray startingAt: anInteger count: count [
 	"Waits until there is a byte. Answers how many there were, and 0 only at the end of the body. Signals H2StreamEnded when the body ends before it is complete."
@@ -372,6 +382,13 @@ H2Stream >> receiveData: aFrame [
 H2Stream >> receiveHeaders: headers endStream: aBoolean [
 
 	self subclassResponsibility
+]
+
+{ #category : 'frames' }
+H2Stream >> receiveLargeHeadersEndStream: aBoolean [
+	"There were more headers than my limits allow, so nobody has kept them."
+
+	H2StreamError signalCode: H2ErrorCode enhanceYourCalm text: 'The headers are too large' streamId: id
 ]
 
 { #category : 'frames' }
@@ -428,9 +445,16 @@ H2Stream >> resetWith: aFailure [
 H2Stream >> sendHeaders: headers endStream: aBoolean [
 	"The headers are HPACKHeaders. With true there is no body and there are no trailers."
 
-	self when: [ true ] send: [
-			pendingHeaders addLast: headers.
-			isSendingDone := aBoolean ]
+	self when: [ true ] send: [ self queueHeaders: headers endStream: aBoolean ]
+]
+
+{ #category : 'sending' }
+H2Stream >> sendTogether: aBlock [
+	"What the block sends goes to the network when the block ends, and not after each message. Headers, a small body and trailers then cost one write instead of three. When my queue is full, all goes out from then on, for else nobody would make room. Answers the value of the block."
+
+	isGathering ifTrue: [ ^ aBlock value ].
+	isGathering := true.
+	^ aBlock ensure: [ connection lock critical: [ self stopGathering ] ]
 ]
 
 { #category : 'accessing' }
@@ -444,6 +468,14 @@ H2Stream >> sendWindow [
 H2Stream >> signalClosed [
 
 	H2StreamError signalCode: H2ErrorCode streamClosed text: 'A frame came after the end of the stream' streamId: id
+]
+
+{ #category : 'private' }
+H2Stream >> signalNotSent [
+	"Why nothing more can be sent."
+
+	isSendingDone ifTrue: [ self error: 'The message is already complete' ].
+	failure signalAgain
 ]
 
 { #category : 'frames' }
@@ -472,6 +504,15 @@ H2Stream >> stateName [
 		  ifFalse: [ 'open' ]
 ]
 
+{ #category : 'private' }
+H2Stream >> stopGathering [
+
+	isGathering ifFalse: [ ^ self ].
+	isGathering := false.
+	sent restart.
+	connection streamCanWrite: self
+]
+
 { #category : 'receiving' }
 H2Stream >> stopReading [
 	"Nobody needs the rest of the body."
@@ -489,6 +530,7 @@ H2Stream >> takeInto: aByteArray startingAt: anInteger count: count [
 
 { #category : 'accessing' }
 H2Stream >> timeLimit: milliseconds [
+	"I end so many milliseconds after I began, whatever happens. Who still reads or writes then gets an H2Timeout, and the other side a RST_STREAM. nil sets no limit. On a client, my connection looks at the limit from the moment when I have headers."
 
 	timeLimit := milliseconds
 ]
@@ -531,7 +573,7 @@ H2Stream >> unsentSize [
 H2Stream >> waitingSince [
 	"When the other side did enough for the last time while I waited for it, or nil when I do not wait. A body whose window is open only waits for the network and for the other streams."
 
-	sendQueue isNotEmpty ifTrue: [
+	(sendQueue isNotEmpty and: [ isGathering not ]) ifTrue: [
 			^ sendWindow > 0
 				  ifTrue: [ sent at max: connection takenAt ]
 				  ifFalse: [ sent at ] ].
@@ -540,21 +582,25 @@ H2Stream >> waitingSince [
 
 { #category : 'private' }
 H2Stream >> when: conditionBlock send: aBlock [
-	"The failure is signaled once the lock is free, for its handlers are code of the user."
+	"The failure is signaled once the lock is free, for its handlers are code of the user. When I stop gathering, my connection looks at me and can end me: then there is nothing to wait for."
 
 	| isSent |
-	isSendingDone ifTrue: [ self error: 'The message is already complete' ].
 	isSent := changed
-		          when: [ failure isNotNil or: conditionBlock ]
+		          when: [
+				          isSendingDone or: [
+						          failure isNotNil or: [
+								          conditionBlock value or: [
+										          self stopGathering.
+										          failure isNotNil ] ] ] ]
 		          do: [
-				          failure isNil and: [
+				          (isSendingDone or: [ failure isNotNil ]) not and: [
 						          sendQueue isEmpty ifTrue: [ sent restart ].
 						          aBlock value.
 						          connection streamCanWrite: self.
 						          true ] ]
 		          within: nil
 		          ifTimedOut: [ false ].
-	isSent ifFalse: [ failure signalAgain ]
+	isSent ifFalse: [ self signalNotSent ]
 ]
 
 { #category : 'private' }
@@ -612,7 +658,8 @@ H2Stream >> write: aByteArray startingAt: anInteger count: count [
 					| size |
 					size := count - written min: limit - sendQueue size.
 					sendQueue nextPutAll: aByteArray startingAt: anInteger + written count: size.
-					written := written + size ] ]
+					written := written + size.
+					isPartWritten := written < count ] ]
 ]
 
 { #category : 'frames' }

@@ -10,8 +10,35 @@ keeps it up to date.
 
 All files are PEM. They are read when they are first needed, and again when they have
 changed. So you can renew a certificate while the image runs. A change is seen by the
-time and the size of the file: two changes in the same second with the same size look
-like one.
+time, the size and the number (inode) of the file. Only a file that is written again in its
+own place, in the same second and with the same size, looks unchanged.
+
+A certificate and its key can also come from memory, for example from a vault:
+
+```smalltalk
+settings certificatePem: aString keyPem: anotherString
+```
+
+Both sides know these messages. The next section says where a secret stays.
+
+## Keys and passwords in an image
+
+An image that is saved writes all its objects to a file. So take care of what they hold:
+
+- The password of `certificateFile:keyFile:password:` is one of these objects.
+- A key from `certificatePem:keyPem:` is not. It is in the memory of OpenSSL.
+- A password in an `H2TLSSecret` is not either:
+
+```smalltalk
+settings
+	certificateFile: 'server.pem'
+	keyFile: 'server.key'
+	secret: (H2TLSSecret from: password)
+```
+
+After the image was started again, give such a key or secret again. Until then the
+settings signal an `H2TLSError` that says so. The string that you gave is still yours: do not
+keep it.
 
 ## The client
 
@@ -51,8 +78,73 @@ server tlsSettings: (H2ServerTLSSettings new
 	yourself)
 ```
 
-A wrong file is an error of `start`. Later, when new files cannot be used, the server
-goes on with the old ones.
+A wrong file is an error of `start`.
+
+### Renewing the certificate
+
+Replace the two files while the server runs. It looks at them every second, and waits until
+they no longer change. New connections then get the new certificate. Those that are open keep
+the old one. A change by a message to `tlsSettings` counts for the next connection.
+
+When the new files cannot be used, the server goes on with the old ones and tells why:
+
+```smalltalk
+server onCertificateError: [ :error | Transcript show: error messageText; cr ]
+```
+
+`reloadCertificate` reads the files at once. It signals an `H2TLSError` when they cannot be
+used, and the server keeps what it has.
+
+### Certificates of clients
+
+A server can ask its clients for a certificate:
+
+```smalltalk
+settings := H2ServerTLSSettings new
+	certificateFile: 'server.pem' keyFile: 'server.key';
+	requireClientCertificatesOf: 'authorities-of-clients.pem';
+	yourself.
+server := H2Server on: 8443.
+server tlsSettings: settings.
+server onRequest: [ :request |
+	ZnResponse ok: (ZnEntity text: H2CurrentStream value clientCertificate subject) ]
+```
+
+- `requireClientCertificatesOf:` lets only clients connect that show a certificate of these
+  authorities.
+- `askForClientCertificatesOf:` also lets clients connect that show none.
+  `clientCertificate` is then `nil`, and the handler decides.
+- `requireClientCertificatesOfPem:` and `askForClientCertificatesOfPem:` take the text of the
+  authorities instead of a file.
+
+An `H2TLSCertificate` has the `subject`, the names (`dnsNames`, `uris`, `emailAddresses`,
+`ipAddresses`), the `fingerprint`, and the certificate itself as `bytes`. When the authority
+signs for others too, check the name. It is not enough that there is a certificate.
+
+Such a server gives no tickets to continue an earlier TLS session. So each connection shows
+its certificate again, and an authority that you take away counts at once for new
+connections.
+
+### Stronger keys only
+
+```smalltalk
+settings securityLevel: 2
+```
+
+This is the security level of OpenSSL. With 2, RSA keys have at least 2048 bits, and nothing
+is signed with SHA-1. Without it, the level is the one that OpenSSL was built with.
+
+### Failed handshakes
+
+Nobody is told when a client cannot begin TLS, because strangers can cause as many such
+errors as they like. To find out why your own client fails:
+
+```smalltalk
+server onHandshakeError: [ :error :connection |
+	Transcript show: error messageText; cr ]
+```
+
+### Trying it
 
 To try a server on your own machine, make a certificate for it. Then give `server.pem`
 to `certificateAuthoritiesFile:` of the client:
@@ -62,8 +154,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
 	-addext subjectAltName=DNS:localhost -keyout server.key -out server.pem
 ```
 
-The server does not ask clients for a certificate, and it has one certificate for all
-names. Put a proxy in front of it when you need more.
+The server has one certificate for all names. Put a proxy in front of it when you need more.
 
 ## Servers that only know HTTP/1.1
 
@@ -90,3 +181,28 @@ sent. When you read the body as a stream, close that stream at the end.
 
 It uses HTTP/1.1 too when the server refuses a request with `HTTP_1_1_REQUIRED`, and when
 a server without TLS answers with HTTP/1.1.
+
+## TLS without HTTP/2
+
+The group `TLS` loads only the packages `HTTP2-TLS` and `HTTP2-Transport`. A program that
+speaks another protocol can use them:
+
+```smalltalk
+transport := H2TLSTransport
+	connectTo: 'pharo.org'
+	port: 443
+	settings: H2ClientTLSSettings new
+	speaking: 'http/1.1'
+	within: 10.
+request := ('GET / HTTP/1.1' , String crlf , 'Host: pharo.org' , String crlf , String crlf) asByteArray.
+transport send: request count: request size within: 10.
+buffer := ByteArray new: 16384.
+[ (count := transport receiveInto: buffer startingAt: 1) = 0 and: [ transport isOpen ] ]
+	whileTrue: [ transport waitForInput: 1000 ].
+transport close.
+(buffer first: count) asString
+```
+
+`receiveInto:startingAt:` never waits. It answers 0 when no data has come yet. TLS also sends
+messages of its own, so ask again after `waitForInput:`. For a transport of
+your own, an `H2TLSSession` only turns bytes into other bytes, and knows no network.

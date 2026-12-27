@@ -54,6 +54,13 @@ H2ServerConnection >> checkTimes [
 	lock critical: [ (self is: lastCallAt olderThan: 1) ifTrue: [ self refuseNewStreams ] ]
 ]
 
+{ #category : 'accessing' }
+H2ServerConnection >> clientCertificate [
+	"What the client has shown, an H2TLSCertificate, or nil. The settings of the server say whether a client is asked, see H2ServerTLSSettings."
+
+	^ transport peerCertificate
+]
+
 { #category : 'ending' }
 H2ServerConnection >> drain [
 
@@ -75,7 +82,9 @@ H2ServerConnection >> endIfDrained [
 H2ServerConnection >> handle: aStream [
 
 	[ server handleStream: aStream ] ensure: [
-			aStream releaseRoom.
+			aStream
+				handlerIsOver;
+				releaseRoom.
 			lock critical: [ runningCount := runningCount - 1 ] ]
 ]
 
@@ -100,6 +109,13 @@ H2ServerConnection >> isOverNow [
 	server connectionIsOver: self
 ]
 
+{ #category : 'accessing' }
+H2ServerConnection >> largeHeadersAnswer [
+	"The headers that answer a request with too many of them, or nil."
+
+	^ server largeHeadersAnswer
+]
+
 { #category : 'streams' }
 H2ServerConnection >> newStreamFor: streamId [
 	"RFC 9113, 5.1.1 and 5.1.2"
@@ -117,6 +133,18 @@ H2ServerConnection >> newStreamFor: streamId [
 	stream := H2ServerStream on: self.
 	self open: stream as: streamId.
 	^ stream
+]
+
+{ #category : 'running' }
+H2ServerConnection >> prepareTransport [
+	"The server hears why a client did not come through the handshake of TLS, unless this side ended it."
+
+	[ super prepareTransport ]
+		on: H2ConnectionOver , H2ConnectionError , H2TransportError
+		do: [ :error |
+				(failure isNil or: [ failure code ~= H2ErrorCode noError ]) ifTrue: [
+					server handshakeOf: self failedBecause: (failure ifNil: [ error ]) ].
+				error pass ]
 ]
 
 { #category : 'running' }
@@ -169,4 +197,16 @@ H2ServerConnection >> startHandlerOf: aStream [
 		H2StreamError signalCode: H2ErrorCode refusedStream text: 'The requests hold too many bytes' streamId: aStream id ].
 	runningCount := runningCount + 1.
 	self fork: [ self handle: aStream ] at: server handlerPriority named: 'request'
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> tell: aBlock thatIsAbandoned: aStream because: aFailure [
+	"The block can terminate the handler. So it waits for the lock first, and goes before the handler: that one is then in the middle of nothing. The handler can have ended meanwhile, and then its work must stay as it is."
+
+	self
+		fork: [
+				lock critical: [ ].
+				aStream isHandlerOver ifFalse: [ server tell: aBlock about: aFailure of: aStream ] ]
+		at: server handlerPriority + 1
+		named: 'abandoned request'
 ]

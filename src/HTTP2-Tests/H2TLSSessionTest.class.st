@@ -1,84 +1,13 @@
 "
-I test the TLS of one connection without a network: I carry the bytes between the two sides myself, in pieces of a size that I choose.
+I test the messages of the sessions of TLS, and that the other side cannot hold one without end. Some of my tests come from grpc-pharo (GRPCTLSSessionTest at de98faf).
 "
 Class {
 	#name : 'H2TLSSessionTest',
-	#superclass : 'H2TLSTestCase',
-	#instVars : [
-		'clientContext',
-		'serverContext',
-		'client',
-		'server',
-		'pieceSize'
-	],
+	#superclass : 'H2TLSPairTestCase',
 	#category : 'HTTP2-Tests-TLS',
 	#package : 'HTTP2-Tests',
 	#tag : 'TLS'
 }
-
-{ #category : 'helpers' }
-H2TLSSessionTest >> carryFrom: aSession to: anotherSession then: aBlock [
-	"The block runs after each piece."
-
-	| piece count |
-	piece := ByteArray new: pieceSize.
-	[ (count := aSession takeOutputInto: piece) > 0 ] whileTrue: [
-			anotherSession receive: piece count: count.
-			aBlock value ]
-]
-
-{ #category : 'helpers' }
-H2TLSSessionTest >> finishHandshake [
-
-	[ client handshake & server handshake ] whileFalse: [
-			self carryFrom: client to: server then: [ server handshake ].
-			self carryFrom: server to: client then: [ client handshake ] ]
-]
-
-{ #category : 'helpers' }
-H2TLSSessionTest >> freeSessions [
-
-	client ifNotNil: [ client free ].
-	server ifNotNil: [ server free ]
-]
-
-{ #category : 'helpers' }
-H2TLSSessionTest >> newSessions [
-
-	client := clientContext newSessionFor: 'localhost' speaking: 'h2'.
-	server := serverContext newSession
-]
-
-{ #category : 'helpers' }
-H2TLSSessionTest >> send: aByteArray from: aSession to: anotherSession [
-	"Answers what arrives."
-
-	| buffer |
-	buffer := ByteArray new: 100.
-	aSession encrypt: aByteArray from: 1 count: aByteArray size.
-	^ ByteArray streamContents: [ :output |
-			  self carryFrom: aSession to: anotherSession then: [
-					  | count |
-					  [ (count := anotherSession decryptInto: buffer startingAt: 1 count: buffer size) > 0 ] whileTrue: [
-						  output next: count putAll: buffer startingAt: 1 ] ] ]
-]
-
-{ #category : 'running' }
-H2TLSSessionTest >> setUp [
-
-	super setUp.
-	pieceSize := 1000.
-	clientContext := self clientSettings context.
-	serverContext := self serverSettings context.
-	self newSessions
-]
-
-{ #category : 'running' }
-H2TLSSessionTest >> tearDown [
-
-	self freeSessions.
-	super tearDown
-]
 
 { #category : 'tests' }
 H2TLSSessionTest >> testBytesCanComeInPiecesOfEverySize [
@@ -116,12 +45,24 @@ H2TLSSessionTest >> testChoosesHTTP2AmongOthers [
 	| offer |
 	offer := 'http/1.1' asByteArray.
 	offer := #[ 8 ] , offer , #[ 2 104 50 ].
-	self assert: (serverContext positionOfProtocolIn: offer) equals: 10.
-	self assert: (serverContext positionOfProtocolIn: #[ 2 104 50 ] , offer) equals: 1.
-	self assert: (serverContext positionOfProtocolIn: #[ 3 104 50 99 ]) equals: 0.
-	self assert: (serverContext positionOfProtocolIn: #[ 4 2 104 50 9 ]) equals: 0.
-	self assert: (serverContext positionOfProtocolIn: #[ 200 104 50 ]) equals: 0.
-	self assert: (serverContext positionOfProtocolIn: #[  ]) equals: 0
+	{
+		(offer -> 10).
+		(#[ 2 104 50 ] , offer -> 1).
+		(#[ 3 104 50 99 ] -> 0).
+		(#[ 4 2 104 50 9 ] -> 0).
+		(#[ 200 104 50 ] -> 0).
+		(#[  ] -> 0) } do: [ :each | self assert: (H2ServerTLSContext positionOfProtocolIn: each key) equals: each value ]
+]
+
+{ #category : 'tests' }
+H2TLSSessionTest >> testDataInBuffersThatItFills [
+	"Each buffer is as large as the record, or a part of it, so nothing tells that the record was read to its end. Such data is still data."
+
+	self finishHandshake.
+	#( 100 200 250 ) do: [ :size |
+			| data |
+			data := ByteArray new: size withAll: 7.
+			H2TLSRecordCount maximumWithoutData + 10 timesRepeat: [ self assert: (self send: data from: client to: server) equals: data ] ]
 ]
 
 { #category : 'tests' }
@@ -155,6 +96,31 @@ H2TLSSessionTest >> testRefusesBytesThatWereChanged [
 ]
 
 { #category : 'tests' }
+H2TLSSessionTest >> testRefusesChangesOfKeysWithoutEnd [
+	"Data between them does not help. The error stays the same from then on."
+
+	self finishHandshake.
+	self
+		should: [
+				200 timesRepeat: [
+						self updateKeysOf: server.
+						self send: #[ 1 ] from: server to: client ] ]
+		raise: H2TLSError
+		whoseDescriptionIncludes: 'too many messages'
+		description: 'Each change of keys costs time'.
+	self should: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ] raise: H2TLSError
+]
+
+{ #category : 'tests' }
+H2TLSSessionTest >> testTakesChangesOfKeysNowAndThen [
+
+	self finishHandshake.
+	50 timesRepeat: [
+			self updateKeysOf: server.
+			self assert: (self send: #[ 1 2 3 ] from: server to: client) equals: #[ 1 2 3 ] ]
+]
+
+{ #category : 'tests' }
 H2TLSSessionTest >> testTellsAnEnd [
 
 	self finishHandshake.
@@ -164,9 +130,29 @@ H2TLSSessionTest >> testTellsAnEnd [
 	self assert: client hasEnded
 ]
 
-{ #category : 'helpers' }
-H2TLSSessionTest >> updateKeysOf: aSession [
-	"The next data has new keys, and asks the other side to change its own."
+{ #category : 'tests' }
+H2TLSSessionTest >> testTerminatedWhileOpenSSLAsks [
+	"OpenSSL is half way through a function when it asks for the protocol. The process that waits for the handshake goes, and frees the session. OpenSSL must finish first."
 
-	aSession whileOpen: [ :address | H2TestLibSSL uniqueInstance updateKeys: address type: 1 ]
+	| accepting ended wasFreeInside |
+	ended := Semaphore new.
+	serverContext := H2TestTLSContext
+		                 settings: self serverSettings
+		                 answeringWith: [
+				                 [ accepting terminate ] forkAt: Processor activePriority + 1.
+				                 (Delay forMilliseconds: 50) wait.
+				                 wasFreeInside := server isFree.
+				                 2 ]
+		                 newestVersion: 16r0304.
+	self freeSessions.
+	self newSessions.
+	client handshake.
+	accepting := [
+		             [ self carryFrom: client to: server then: [ server handshake ] ] ensure: [
+				             server free.
+				             ended signal ] ] newProcess.
+	accepting resume.
+	self deny: (ended waitTimeoutSeconds: 5).
+	self assert: server isFree.
+	self deny: wasFreeInside
 ]

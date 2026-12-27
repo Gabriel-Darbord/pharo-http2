@@ -46,10 +46,40 @@ H2TLSSettingsTest >> testDoesNotAskForAMissingPassword [
 ]
 
 { #category : 'tests' }
+H2TLSSettingsTest >> testForgetsASecretWithTheImage [
+	"Then the memory of OpenSSL is gone, and its addresses are null."
+
+	| secret |
+	secret := H2TLSSecret from: 'open sesame'.
+	settings certificateFile: certificate file keyFile: (certificate keyFileWithPassword: 'open sesame') secret: secret.
+	self assert: settings context isVerifying.
+	secret free.
+	settings certificateAuthoritiesFile: authority file.
+	self assertRefusedBecause: 'its password has to be given again'
+]
+
+{ #category : 'tests' }
 H2TLSSettingsTest >> testKeepsWhatItHasRead [
 
 	settings certificateAuthoritiesFile: authority file.
 	self assert: settings context identicalTo: settings context
+]
+
+{ #category : 'tests' }
+H2TLSSettingsTest >> testLogHasNoSecret [
+	"Pharo writes the stack of an error that nobody handles to PharoDebug.log, with the variables of each receiver and method."
+
+	| log |
+	settings
+		certificateFile: certificate file
+		keyFile: (certificate keyFileWithPassword: 'the right one')
+		secret: (H2TLSSecret from: 'open sesame').
+	self
+		should: [ settings context ]
+		raise: H2TLSError
+		withExceptionDo: [ :error | log := String streamContents: [ :out | error signalerContext errorReportOn: out ] ].
+	self assert: (log includesSubstring: 'H2TLSSettings)>>context').
+	self deny: (log includesSubstring: 'sesame')
 ]
 
 { #category : 'tests' }
@@ -60,6 +90,22 @@ H2TLSSettingsTest >> testNeverShowsThePassword [
 	self should: [ settings context ] raise: H2TLSError withExceptionDo: [ :error | text := error description ].
 	self deny: (text includesSubstring: 'sesame').
 	self deny: (settings printString includesSubstring: 'sesame')
+]
+
+{ #category : 'tests' }
+H2TLSSettingsTest >> testOverwritesItsCopyOfASecret [
+
+	| bytes secret text |
+	text := 's' , (Character value: 233) asString , 'same'.
+	bytes := text utf8Encoded.
+	secret := H2TLSSecret new.
+	secret setBytes: bytes.
+	self assert: bytes equals: (ByteArray new: 7).
+	self assert: secret obstacle isNil.
+	self
+		assert: (H2OpenSSLLibrary critical: [ secret valueWithAddress: [ :address | address copyFrom: 1 to: 8 ] ])
+		equals: text utf8Encoded , #[ 0 ].
+	secret free
 ]
 
 { #category : 'tests' }
@@ -127,6 +173,15 @@ H2TLSSettingsTest >> testServerNeedsACertificate [
 
 	settings := H2ServerTLSSettings new.
 	self assertRefusedBecause: 'A server needs a certificate'
+]
+
+{ #category : 'tests' }
+H2TLSSettingsTest >> testTakesAPasswordOutsideASCII [
+
+	| password |
+	password := 'p' , (Character value: 228) asString , 'ssword'.
+	settings certificateFile: certificate file keyFile: (certificate keyFileWithPassword: password) password: password.
+	self assert: settings context isVerifying
 ]
 
 { #category : 'tests' }

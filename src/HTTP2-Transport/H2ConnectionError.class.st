@@ -6,8 +6,8 @@ I end a connection: the other side gets a GOAWAY frame with my code and my text 
 Class {
 	#name : 'H2ConnectionError',
 	#superclass : 'H2ProtocolError',
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
 
@@ -35,10 +35,4 @@ H2ConnectionError class >> signalCode: anInteger text: aString [
 	^ self new
 		  code: anInteger;
 		  signal: aString
-]
-
-{ #category : 'ending' }
-H2ConnectionError >> endConnection: aConnection [
-
-	aConnection endWithCode: code text: messageText
 ]

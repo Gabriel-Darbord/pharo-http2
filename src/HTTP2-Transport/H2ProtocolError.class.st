@@ -9,8 +9,8 @@ Class {
 	#instVars : [
 		'code'
 	],
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
 

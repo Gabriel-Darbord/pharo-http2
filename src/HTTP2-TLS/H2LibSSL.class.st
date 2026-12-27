@@ -1,5 +1,5 @@
 "
-I am the functions of libssl that the TLS stream needs: a context, a connection with its two buffers, the handshake, and reading and writing.
+I am the functions of libssl that my package needs: a context, a connection with its two buffers, the handshake, and reading and writing.
 
 	H2LibSSL uniqueInstance clientMethod
 
@@ -19,16 +19,36 @@ H2LibSSL >> accept: ssl [
 	^ self ffiCall: #( int SSL_accept #( void * ssl ) )
 ]
 
+{ #category : 'context - verifying' }
+H2LibSSL >> addClientAuthority: certificate context: context [
+	"Only its name, which the server tells its clients, so that they know which certificate to show"
+
+	^ self ffiCall: #( int SSL_CTX_add_client_CA #( void * context , void * certificate ) )
+]
+
 { #category : 'private' }
 H2LibSSL >> baseName [
 
 	^ 'libssl'
 ]
 
+{ #category : 'connection' }
+H2LibSSL >> certificateOfSession: session [
+	"The one of the other side, or null. It belongs to the session."
+
+	^ self ffiCall: #( void * SSL_SESSION_get0_peer #( void * session ) )
+]
+
 { #category : 'context - verifying' }
 H2LibSSL >> certificateStoreOfContext: context [
 
 	^ self ffiCall: #( void * SSL_CTX_get_cert_store #( void * context ) )
+]
+
+{ #category : 'context - certificate' }
+H2LibSSL >> checkPrivateKeyOfContext: context [
+
+	^ self ffiCall: #( int SSL_CTX_check_private_key #( void * context ) )
 ]
 
 { #category : 'context' }
@@ -110,6 +130,12 @@ H2LibSSL >> serverMethod [
 	^ self ffiCall: #( void * TLS_server_method #( ) )
 ]
 
+{ #category : 'connection' }
+H2LibSSL >> sessionOf: ssl [
+
+	^ self ffiCall: #( void * SSL_get_session #( void * ssl ) )
+]
+
 { #category : 'context' }
 H2LibSSL >> setCipherList: ciphers context: context [
 
@@ -128,13 +154,6 @@ H2LibSSL >> setOptions: options context: context [
 	^ self ffiCall: #( uint64 SSL_CTX_set_options #( void * context , uint64 options ) )
 ]
 
-{ #category : 'context - certificate' }
-H2LibSSL >> setPasswordData: data context: context [
-	"What the default callback of OpenSSL answers when a key asks for its password. Without it, OpenSSL asks on the terminal."
-
-	^ self ffiCall: #( void SSL_CTX_set_default_passwd_cb_userdata #( void * context , void * data ) )
-]
-
 { #category : 'context' }
 H2LibSSL >> setProtocolCallback: callback argument: argument context: context [
 	"The callback chooses one of the protocols that the client offers (ALPN)."
@@ -149,6 +168,19 @@ H2LibSSL >> setProtocols: protocols size: size connection: ssl [
 	^ self ffiCall: #( int SSL_set_alpn_protos #( void * ssl , void * protocols , uint size ) )
 ]
 
+{ #category : 'context' }
+H2LibSSL >> setSecurityLevel: level context: context [
+
+	^ self ffiCall: #( void SSL_CTX_set_security_level #( void * context , int level ) )
+]
+
+{ #category : 'context' }
+H2LibSSL >> setTicketCount: count context: context [
+	"How many tickets a server sends after a handshake of TLS 1.3"
+
+	^ self ffiCall: #( int SSL_CTX_set_num_tickets #( void * context , size_t count ) )
+]
+
 { #category : 'context - verifying' }
 H2LibSSL >> setVerifyMode: mode callback: callback context: context [
 
@@ -161,22 +193,35 @@ H2LibSSL >> shutdown: ssl [
 	^ self ffiCall: #( int SSL_shutdown #( void * ssl ) )
 ]
 
-{ #category : 'context - certificate' }
-H2LibSSL >> useCertificateChainFile: file context: context [
+{ #category : 'connection' }
+H2LibSSL >> unreadCountOf: ssl [
+	"The bytes of the current record that were not read yet."
 
-	^ self ffiCall: #( int SSL_CTX_use_certificate_chain_file #( void * context , void * file ) )
+	^ self ffiCall: #( int SSL_pending #( void * ssl ) )
 ]
 
 { #category : 'context - certificate' }
-H2LibSSL >> usePrivateKeyFile: file type: type context: context [
+H2LibSSL >> useCertificate: certificate context: context [
 
-	^ self ffiCall: #( int SSL_CTX_use_PrivateKey_file #( void * context , void * file , int type ) )
+	^ self ffiCall: #( int SSL_CTX_use_certificate #( void * context , void * certificate ) )
+]
+
+{ #category : 'context - certificate' }
+H2LibSSL >> useKey: key context: context [
+
+	^ self ffiCall: #( int SSL_CTX_use_PrivateKey #( void * context , void * key ) )
 ]
 
 { #category : 'connection' }
 H2LibSSL >> verifyParametersOfConnection: ssl [
 
 	^ self ffiCall: #( void * SSL_get0_param #( void * ssl ) )
+]
+
+{ #category : 'context - verifying' }
+H2LibSSL >> verifyParametersOfContext: context [
+
+	^ self ffiCall: #( void * SSL_CTX_get0_param #( void * context ) )
 ]
 
 { #category : 'connection' }

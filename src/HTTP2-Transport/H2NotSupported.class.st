@@ -10,8 +10,8 @@ H2Client>>#fallBackToZinc does the same without a word.
 Class {
 	#name : 'H2NotSupported',
 	#superclass : 'H2ConnectionError',
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
 
@@ -19,11 +19,4 @@ Class {
 H2NotSupported class >> signalFor: aString [
 
 	^ self signalCode: H2ErrorCode http11Required text: aString
-]
-
-{ #category : 'ending' }
-H2NotSupported >> endConnection: aConnection [
-	"The server would not understand a GOAWAY."
-
-	aConnection breakBecause: (H2StreamEnded unprocessedCode: code text: messageText)
 ]

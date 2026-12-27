@@ -21,8 +21,8 @@ Class {
 		'count',
 		'least'
 	],
-	#category : 'HTTP2-Core-Support',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Support',
+	#package : 'HTTP2-Transport',
 	#tag : 'Support'
 }
 

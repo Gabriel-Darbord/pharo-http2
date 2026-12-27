@@ -4,13 +4,7 @@ I say that the bytes of a connection cannot come or go any more: the other side 
 Class {
 	#name : 'H2TransportError',
 	#superclass : 'H2Error',
-	#category : 'HTTP2-Core-Errors',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Errors',
+	#package : 'HTTP2-Transport',
 	#tag : 'Errors'
 }
-
-{ #category : 'ending' }
-H2TransportError >> endConnection: aConnection [
-
-	aConnection breakWith: messageText
-]

@@ -53,3 +53,12 @@ H2TLSTestCase >> tearDown [
 	directory ifNotNil: [ directory deleteAll ].
 	super tearDown
 ]
+
+{ #category : 'helpers' }
+H2TLSTestCase >> waitUntil: aBlock [
+
+	| start |
+	start := Time millisecondClockValue.
+	[ aBlock value or: [ (Time millisecondsSince: start) > 10000 ] ] whileFalse: [ (Delay forMilliseconds: 10) wait ].
+	self assert: aBlock value
+]

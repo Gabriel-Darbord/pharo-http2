@@ -13,8 +13,8 @@ Class {
 	#instVars : [
 		'taken'
 	],
-	#category : 'HTTP2-Core-Transport',
-	#package : 'HTTP2-Core',
+	#category : 'HTTP2-Transport-Transport',
+	#package : 'HTTP2-Transport',
 	#tag : 'Transport'
 }
 
@@ -71,6 +71,13 @@ H2Transport >> peerAddress [
 	"The address of the other side as a String, or nil when it is not known."
 
 	^ self remoteAddress ifNotNil: [ :address | NetNameResolver stringFromAddress: address ]
+]
+
+{ #category : 'accessing' }
+H2Transport >> peerCertificate [
+	"What the other side has shown to say who it is, an H2TLSCertificate, or nil. Ask when I am prepared."
+
+	^ nil
 ]
 
 { #category : 'opening' }
