@@ -35,9 +35,9 @@ H2ServerTLSContext class >> choose: chosen size: chosenSize from: offered size: 
 
 { #category : 'class initialization' }
 H2ServerTLSContext class >> initialize [
-	"An image that has run a server holds the callback of the version before me."
+	"A server can run while a new version of me is loaded. Its context knows the callback by its address, so this one has to live on, and only its block becomes that of the new version."
 
-	ProtocolCallback := CallbackSession := nil
+	ProtocolCallback ifNotNil: [ self prepareCallback: ProtocolCallback ]
 ]
 
 { #category : 'choosing the protocol' }
@@ -56,21 +56,28 @@ H2ServerTLSContext class >> positionOf: aName in: aByteArray [
 ]
 
 { #category : 'choosing the protocol' }
+H2ServerTLSContext class >> prepareCallback: anFFICallback [
+	"A context that accepts HTTP/1.1 gives an argument that is not null."
+
+	^ anFFICallback
+		  signature:
+			  #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize #, void #* argument ) )
+		  block: [ :ssl :chosen :chosenSize :offered :offeredSize :argument |
+				  self
+					  choose: chosen
+					  size: chosenSize
+					  from: offered
+					  size: offeredSize
+					  acceptingHTTP11: argument isNull not ];
+		  yourself
+]
+
+{ #category : 'choosing the protocol' }
 H2ServerTLSContext class >> protocolCallback [
-	"One for all contexts. A context that accepts HTTP/1.1 gives it an argument that is not null. OpenSSL knows it by its address, which an image that is started again has lost. I keep it, for Pharo forgets a callback that nobody holds. Who asks holds OpenSSL."
+	"One for all contexts. OpenSSL knows it by its address, which an image that is started again has lost. I keep it, for Pharo forgets a callback that nobody holds. Who asks holds OpenSSL."
 
 	CallbackSession == Smalltalk session ifFalse: [
-			ProtocolCallback := FFICallback
-				                    signature:
-				                    #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize
-				                          #, void #* argument ) )
-				                    block: [ :ssl :chosen :chosenSize :offered :offeredSize :argument |
-						                    self
-							                    choose: chosen
-							                    size: chosenSize
-							                    from: offered
-							                    size: offeredSize
-							                    acceptingHTTP11: argument isNull not ].
+			ProtocolCallback := self prepareCallback: FFICallback new.
 			CallbackSession := Smalltalk session ].
 	^ ProtocolCallback
 ]

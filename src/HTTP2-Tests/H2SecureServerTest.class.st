@@ -337,6 +337,20 @@ H2SecureServerTest >> testLogHasNoSecret [
 	self deny: (log includesSubstring: 'abracadabra')
 ]
 
+{ #category : 'tests - certificate' }
+H2SecureServerTest >> testNewVersionWhileTheServerRuns [
+	"OpenSSL knows the callback by its address, and a running server goes on using it. So it has to live on, with the block of the version that is loaded."
+
+	| callback |
+	self startServer.
+	callback := H2ServerTLSContext protocolCallback.
+	callback instVarNamed: #block put: [ :ssl :chosen :chosenSize :offered :offeredSize :argument | 2 ].
+	H2ServerTLSContext initialize.
+	self assert: H2ServerTLSContext protocolCallback identicalTo: callback.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	self assertServes
+]
+
 { #category : 'tests - refused' }
 H2SecureServerTest >> testOldVersion [
 
