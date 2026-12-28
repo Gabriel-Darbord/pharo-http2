@@ -37,7 +37,7 @@ Three more run only when they are named. `sites` needs the Internet:
 | --- | --- |
 | `tests` | Runs the tests of the image. |
 | `sites` | Asks the client and the `curl` of the system about 100 known sites and the bad certificates of [badssl.com](https://badssl.com). Both have to trust the same ones. [The list](../checks/sites.txt) gives the reason for each difference, and one without a reason is a failure. |
-| `trust` | Adds an authority to the system, distrusts it and removes it again, and looks each time whether the client accepts a server of that authority. It changes whom the computer trusts, so it runs only in CI, on macOS and Windows. |
+| `trust` | Adds an authority to the system, distrusts it and removes it again, and looks each time whether the client accepts a server of that authority. It changes whom the computer trusts, so it runs only in CI, on Windows. macOS lets nobody change that without a dialog, so this is not checked there. |
 
 The versions of h2spec, nginx, the Python packages and the test cases are pinned in the
 scripts. Nothing of them is in this repository.
@@ -69,6 +69,6 @@ with an answer or an `H2Error`.
 
 CI runs the tests and all checks on Linux, for each version of Pharo that the README names.
 On Windows it runs the tests for the same versions, and the checks that depend on the system. On
-macOS it runs the tests. On both it runs `trust`. The jobs for Pharo 15, the development
-version, and the check `sites` do not hold a merge, because something else than this
-repository can break them.
+macOS it runs the tests. The check `sites` runs on both. It and the jobs for Pharo 15, the
+development version, do not hold a merge, because something else than this repository can
+break them.

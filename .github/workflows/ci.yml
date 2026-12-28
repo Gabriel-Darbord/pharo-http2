@@ -69,7 +69,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, pharo: 140, checks: tests trust }
+          - { os: macos, pharo: 140, checks: tests }
           - { os: windows, pharo: 120, checks: tests }
           - { os: windows, pharo: 130, checks: tests }
           - { os: windows, pharo: 140, checks: tests trust }

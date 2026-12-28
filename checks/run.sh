@@ -8,7 +8,7 @@
 #
 # Three more run only when they are named: tests, which are those of the image, sites,
 # which needs the Internet, and trust, which changes whom this computer trusts. It runs
-# only in CI, on macOS and Windows.
+# only in CI, on Windows. macOS lets nobody change that without a dialog.
 #
 # It downloads the newest image and VM of that Pharo. To use others:
 #
@@ -265,6 +265,7 @@ check_tests() {
 # An authority that the system learns to trust, then distrusts, then forgets.
 check_trust() {
 	local authority=$work/trust/authority.pem
+	[ $system = windows ] || { echo "trust runs only on Windows" >&2; return 1; }
 	[ -n "${CI:-}" ] || { echo "trust changes whom this computer trusts, so it runs only in CI" >&2; return 1; }
 	prepare_authority "$work/trust"
 	serve_pharo "$work/trust"
@@ -273,7 +274,7 @@ check_trust() {
 	client_says accepted "an authority that was added to the system"
 	system_distrusts "$authority"
 	client_says refused "an authority that the system distrusts"
-	system_forgets "$authority"
+	system_forgets
 	client_says refused "an authority that was removed from the system"
 	serves_still
 }
@@ -305,31 +306,16 @@ client_says() {
 }
 
 system_trusts() {
-	case $system in
-		darwin)
-			sudo security authorizationdb write com.apple.trust-settings.admin allow
-			sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1" ;;
-		windows) certutil.exe -f -addstore Root "$1" ;;
-		*) echo "On Linux OpenSSL reads the authorities, and no system judges" >&2; return 1 ;;
-	esac >>"$work/system.log"
+	certutil.exe -f -addstore Root "$1" >>"$work/system.log"
 }
 
 system_distrusts() {
-	case $system in
-		darwin) sudo security add-trusted-cert -d -r deny -k /Library/Keychains/System.keychain "$1" ;;
-		windows) certutil.exe -f -addstore Disallowed "$1" ;;
-	esac >>"$work/system.log"
+	certutil.exe -f -addstore Disallowed "$1" >>"$work/system.log"
 }
 
 system_forgets() {
-	case $system in
-		darwin)
-			sudo security remove-trusted-cert -d "$1"
-			sudo security delete-certificate -c "$authority_name" /Library/Keychains/System.keychain ;;
-		windows)
-			certutil.exe -delstore Disallowed "$authority_name"
-			certutil.exe -delstore Root "$authority_name" ;;
-	esac >>"$work/system.log"
+	certutil.exe -delstore Disallowed "$authority_name" >>"$work/system.log"
+	certutil.exe -delstore Root "$authority_name" >>"$work/system.log"
 }
 
 check_hpack() {
