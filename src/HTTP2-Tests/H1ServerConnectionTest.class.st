@@ -104,8 +104,10 @@ H1ServerConnectionTest >> serve: aBlock [
 	server := H2ScriptedServer handler: aBlock.
 	transport := ends first.
 	connection := H2ServerConnection on: ends second limits: limits.
-	connection server: server.
-	connection startAt: Processor userInterruptPriority
+	connection
+		server: server;
+		acceptHTTP11;
+		startAt: Processor userInterruptPriority
 ]
 
 { #category : 'helpers' }

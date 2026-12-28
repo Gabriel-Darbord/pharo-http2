@@ -1530,6 +1530,15 @@ H2ServerConnectionTest >> testWrongBlock [
 	self assertGoAway: H2ErrorCode compressionError
 ]
 
+{ #category : 'tests' }
+H2ServerConnectionTest >> testWrongPreface [
+	"The server has not said that a client may speak HTTP/1.1."
+
+	self startServing: [ :stream | stream cancel ].
+	peer sendBytes: 'GET / HTTP/1.1' asByteArray.
+	self assertGoAway: H2ErrorCode protocolError
+]
+
 { #category : 'helpers' }
 H2ServerConnectionTest >> waitFor: aSemaphore [
 

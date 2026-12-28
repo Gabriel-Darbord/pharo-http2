@@ -75,7 +75,15 @@ H2ClientTLSSession >> checkCertificate [
 			mismatch := self mismatchOf: address ].
 	refusal := mismatch ifNil: [ trust refusalOf: certificates from: serverName within: secondsToWait ].
 	failure := refusal ifNotNil: [ self failureText: (self refusalTextFor: refusal) ].
+	failure ifNotNil: [ self dropOutput ].
 	self checkFailure
+]
+
+{ #category : 'private' }
+H2ClientTLSSession >> dropOutput [
+	"OpenSSL has made the last message of the handshake already. A server that I refuse does not get it, so its handshake fails too."
+
+	[ (self takeOutputInto: (ByteArray new: 4096)) > 0 ] whileTrue
 ]
 
 { #category : 'private' }

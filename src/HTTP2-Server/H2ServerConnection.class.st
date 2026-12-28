@@ -1,9 +1,9 @@
 "
-I am a connection seen by the server. Each request runs in a process of its own, so a slow one does not hold up the others.
+I am a connection seen by the server. Each request runs in a process of its own, and the process that reads never waits for one.
 
 What handles the requests is my server. It gets #handleStream: in the new process, and #connectionIsOver: once at the end.
 
-A client can speak HTTP/1.1. The handshake of TLS says it, or else the first bytes do, for they are not those with which HTTP/2 begins. Then I give the transport to an H1ServerConnection, which takes my place in the server, and I am over.
+A client can speak HTTP/1.1, when my server says #acceptHTTP11. The handshake of TLS tells what the client speaks, or else the first bytes do, for they are not those with which HTTP/2 begins. Then I give the transport to an H1ServerConnection, which takes my place in the server, and I am over. The server is told with #connection:becomes:.
 
 A request that the client has cancelled still runs until its handler is done. So it counts for the limit of streams too: else a client could start any number of handlers by opening streams and resetting them at once (CVE-2023-44487).
 
@@ -13,6 +13,7 @@ To end gently I first say that I will end, with a GOAWAY that refuses nothing, a
 - runningCount: how many handlers run;
 - lastCallAt: when the first GOAWAY was sent;
 - isRefusing: the second one was sent;
+- acceptsHTTP11: whether a client may speak it. Without it, such a client gets an error of HTTP/2;
 - successor: the H1ServerConnection that has my transport, or nil.
 "
 Class {
@@ -24,7 +25,8 @@ Class {
 		'lastCallAt',
 		'isRefusing',
 		'budget',
-		'successor'
+		'successor',
+		'acceptsHTTP11'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -41,6 +43,13 @@ H2ServerConnection class >> lastCallPayload [
 H2ServerConnection class >> sideName [
 
 	^ 'server'
+]
+
+{ #category : 'initialization' }
+H2ServerConnection >> acceptHTTP11 [
+	"My server knows #connection:becomes:. Its settings of TLS have to accept it too."
+
+	acceptsHTTP11 := true
 ]
 
 { #category : 'accessing' }
@@ -123,7 +132,7 @@ H2ServerConnection >> initialize [
 	super initialize.
 	budget := H2Budget new.
 	runningCount := 0.
-	isRefusing := false
+	isRefusing := acceptsHTTP11 := false
 ]
 
 { #category : 'testing' }
@@ -199,7 +208,7 @@ H2ServerConnection >> openTransport [
 				(failure isNil or: [ failure code ~= H2ErrorCode noError ]) ifTrue: [
 					server handshakeOf: self failedBecause: (failure ifNil: [ error ]) ].
 				error pass ].
-	self isClientModern ifFalse: [ self giveTransportAway ]
+	(acceptsHTTP11 and: [ self isClientModern not ]) ifTrue: [ self giveTransportAway ]
 ]
 
 { #category : 'running' }

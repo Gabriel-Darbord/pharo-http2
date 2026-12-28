@@ -89,20 +89,34 @@ H2FrameTest >> testPaddingCounts [
 ]
 
 { #category : 'tests' }
-H2FrameTest >> testReaderLetsLowerPrioritiesRun [
-	"This test has a lower priority than the reader, as the handlers have. When it goes on before all frames are read, the reader has let it."
+H2FrameTest >> testReaderDoesNotPauseAfterItHasWaited [
+	"Neither the time before the first frame, in which a handshake of TLS can be, nor the time in the transport is work of the reader."
 
-	| ends ping reader isDone process |
+	| ends ping reader milliseconds |
+	ends := H2WaitingTransport pair.
+	ping := #[ 0 0 8 6 0 0 0 0 0 0 0 0 0 0 0 0 0 ].
+	reader := H2FrameReader connection: nil transport: ends second limits: H2Limits new.
+	60 milliSeconds wait.
+	milliseconds := (1 to: 5) collect: [ :each |
+			                ends first send: ping count: ping size within: 1.
+			                [ reader next ] timeToRun asMilliSeconds ].
+	self assert: milliseconds min < 80 description: milliseconds printString
+]
+
+{ #category : 'tests' }
+H2FrameTest >> testReaderLetsLowerPrioritiesRun [
+	"This test has a lower priority than the reader, as the handlers have. When it goes on before all frames are read, the reader has let it. So there are frames for much longer than the reader keeps the processor."
+
+	| ends ping pings count reader isDone process |
 	ends := H2MemoryTransport pair.
 	ping := #[ 0 0 8 6 0 0 0 0 0 0 0 0 0 0 0 0 0 ].
-	ends first
-		send: (ByteArray streamContents: [ :stream | 100000 timesRepeat: [ stream nextPutAll: ping ] ])
-		count: 100000 * ping size
-		within: 1.
+	pings := ByteArray streamContents: [ :stream | 100000 timesRepeat: [ stream nextPutAll: ping ] ].
+	20 timesRepeat: [ ends first send: pings count: pings size within: 1 ].
+	count := 20 * 100000.
 	reader := H2FrameReader connection: nil transport: ends second limits: H2Limits new.
 	isDone := false.
 	process := [
-		           100000 timesRepeat: [ reader next ].
+		           count timesRepeat: [ reader next ].
 		           isDone := true ] forkAt: Processor activePriority + 1.
 	self deny: isDone.
 	process terminate

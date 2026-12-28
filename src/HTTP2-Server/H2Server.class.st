@@ -380,7 +380,8 @@ H2Server >> serve: aSocket [
 	connection := H2ServerConnection on: transport limits: limits.
 	connection
 		server: self;
-		log: log.
+		log: log;
+		acceptHTTP11.
 	connectionsLock critical: [ connections add: connection ].
 	connection startAt: Processor lowIOPriority
 ]
@@ -466,6 +467,7 @@ H2Server >> tlsSettings [
 H2Server >> tlsSettings: anH2ServerTLSSettings [
 	"Counts for new connections. nil turns TLS off."
 
+	anH2ServerTLSSettings ifNotNil: [ :settings | settings acceptHTTP11 ].
 	tlsSettings := anH2ServerTLSSettings.
 	certificates := nil.
 	self isRunning ifTrue: [ self watchCertificates ]

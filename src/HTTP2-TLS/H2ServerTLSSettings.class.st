@@ -15,7 +15,8 @@ When the files have changed but cannot be used, for example because only one of 
 
 - clientAuthorities: who signs the certificates of the clients, an H2TLSPem;
 - clientVerification: #none, #asked or #required;
-- securityLevel: how strong keys and signatures must be, nil for what OpenSSL was built with.
+- securityLevel: how strong keys and signatures must be, nil for what OpenSSL was built with;
+- acceptsHTTP11: whether the handshake lets a client in that does not speak HTTP/2. An H2Server turns it on.
 "
 Class {
 	#name : 'H2ServerTLSSettings',
@@ -23,12 +24,28 @@ Class {
 	#instVars : [
 		'clientAuthorities',
 		'clientVerification',
-		'securityLevel'
+		'securityLevel',
+		'acceptsHTTP11'
 	],
 	#category : 'HTTP2-TLS-TLS',
 	#package : 'HTTP2-TLS',
 	#tag : 'TLS'
 }
+
+{ #category : 'accessing' }
+H2ServerTLSSettings >> acceptHTTP11 [
+	"For a server that serves a client without HTTP/2 too"
+
+	acceptsHTTP11 ifTrue: [ ^ self ].
+	acceptsHTTP11 := true.
+	self forgetContext
+]
+
+{ #category : 'testing' }
+H2ServerTLSSettings >> acceptsHTTP11 [
+
+	^ acceptsHTTP11
+]
 
 { #category : 'clients' }
 H2ServerTLSSettings >> askForClientCertificatesOf: aFileReferenceOrString [
@@ -86,7 +103,8 @@ H2ServerTLSSettings >> fileStamps [
 H2ServerTLSSettings >> initialize [
 
 	super initialize.
-	clientVerification := #none
+	clientVerification := #none.
+	acceptsHTTP11 := false
 ]
 
 { #category : 'private' }

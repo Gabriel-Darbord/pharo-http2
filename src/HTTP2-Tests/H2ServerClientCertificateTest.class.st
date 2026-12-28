@@ -213,7 +213,7 @@ H2ServerClientCertificateTest >> testOtherAuthority [
 H2ServerClientCertificateTest >> testOverHTTP11 [
 	"The handler reads the same, whatever the client speaks."
 
-	| client transport |
+	| client |
 	self require.
 	self should: [ self getOverHTTP11With: self clientSettings ] raise: H2Error.
 	self assertEmpty: callers.

@@ -151,6 +151,15 @@ H2SystemTrustTest >> testRefusesWhatTheSystemRefuses [
 	self assertRefuses: [ client encrypt: #[ 1 ] from: 1 count: 1 ] because: 'it is distrusted'
 ]
 
+{ #category : 'tests' }
+H2SystemTrustTest >> testServerDoesNotFinishWhenItIsRefused [
+	"Else it would wait for the requests of a client that has left."
+
+	self assertRefuses: [ self connectTo: 'localhost' answering: [ 'it is distrusted' ] ] because: 'it is distrusted'.
+	self assert: client outputSize equals: 0.
+	self deny: server handshake
+]
+
 { #category : 'tests - system' }
 H2SystemTrustTest >> testSystemRefusesAnUnknownAuthority [
 
@@ -161,7 +170,7 @@ H2SystemTrustTest >> testSystemRefusesAnUnknownAuthority [
 				client := H2ClientTLSSettings new context newSessionFor: 'localhost' speaking: 'h2'.
 				server := serverContext newSession.
 				self finishHandshake ]
-		because: 'refused for localhost'
+		because: 'refused for localhost: no trusted authority has signed it'
 ]
 
 { #category : 'tests - system' }

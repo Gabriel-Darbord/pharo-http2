@@ -88,8 +88,7 @@ H2MacTrust >> judgementOfTrust: trust [
 					  error := errorHolder pointerAt: 1.
 					  error isNull
 						  ifTrue: [ 'macOS gives no reason' ]
-						  ifFalse: [ [ self foundation textOfError: error ] ensure: [ self foundation release: error ] ] ] ] ensure: [
-		  errorHolder free ]
+						  ifFalse: [ [ self textOfError: error ] ensure: [ self foundation release: error ] ] ] ] ensure: [ errorHolder free ]
 ]
 
 { #category : 'accessing' }
@@ -138,4 +137,22 @@ H2MacTrust >> newTrustOf: chain policy: policy into: holder [
 	"Answers 0 when it succeeds."
 
 	^ self ffiCall: #( int32 SecTrustCreateWithCertificates #( void * chain , void * policy , void * holder ) )
+]
+
+{ #category : 'private' }
+H2MacTrust >> textOfError: error [
+	"macOS only says 'not trusted' of an authority that it does not know."
+
+	| text |
+	text := self foundation textOfError: error.
+	^ (self unknownAuthorityErrors includes: (self foundation codeOf: error))
+		  ifTrue: [ 'no trusted authority has signed it, ' , text ]
+		  ifFalse: [ text ]
+]
+
+{ #category : 'constants' }
+H2MacTrust >> unknownAuthorityErrors [
+	"errSecCreateChainFailed for an authority that macOS does not find, and errSecNotTrusted for one that signs itself"
+
+	^ #( -25318 -67843 )
 ]

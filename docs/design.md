@@ -45,7 +45,9 @@ that nobody reads would stop the others.
 
 When a connection begins, the server hears what the client speaks: from the handshake of TLS,
 or from the first bytes. For HTTP/1.1, the `H2ServerConnection` gives its transport to an
-`H1ServerConnection`, which is a kind of it.
+`H1ServerConnection`, which is a kind of it. `H2Server` asks for this with `acceptHTTP11`, on its
+TLS settings and on each connection. A server of your own that uses these classes without it
+speaks HTTP/2 only, and refuses every other client.
 
 An `H1RequestReader` reads a request and answers the frames that the same request is in HTTP/2.
 An `H1AnswerWriter` writes the answer as HTTP/1.1. All between them is the same code for both

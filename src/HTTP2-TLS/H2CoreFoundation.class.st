@@ -22,6 +22,12 @@ H2CoreFoundation >> add: object to: array [
 ]
 
 { #category : 'errors' }
+H2CoreFoundation >> codeOf: error [
+
+	^ self ffiCall: #( long CFErrorGetCode #( void * error ) )
+]
+
+{ #category : 'errors' }
 H2CoreFoundation >> descriptionOf: error [
 	"A string, in the language of the user"
 

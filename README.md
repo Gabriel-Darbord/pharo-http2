@@ -3,9 +3,9 @@
 [![Pharo](https://img.shields.io/badge/Pharo-12--15-%23aac9ff.svg)](https://github.com/pharo-project/pharo)
 [![CI](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-A client and a server for HTTP/2, on Linux, macOS and Windows. With HTTP/1.1, each request that runs at the
-same time needs a connection of its own. With HTTP/2, all of them share one
-connection, and their headers are compressed.
+A client and a server for HTTP/2, on Linux, macOS and Windows. With HTTP/1.1,
+each request that runs at the same time needs a connection of its own. With
+HTTP/2, all of them share one connection, and their headers are compressed.
 
 The requests, answers and entities are those of
 [Zinc](https://github.com/svenvc/zinc), which every Pharo image has. A handler
