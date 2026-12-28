@@ -50,6 +50,30 @@ H2ZincTest >> testConnectionHeadersAreDropped [
 	#( 'connection' 'keep-alive' 'x-hop' 'upgrade' 'transfer-encoding' 'host' ) do: [ :each | self deny: (names includes: each) ]
 ]
 
+{ #category : 'tests - requests' }
+H2ZincTest >> testHeadersThatConnectionNames [
+	"There can be several Connection headers, and a tab between two names (RFC 9110, 5.6.3 and 7.6.1)."
+
+	| request response names |
+	request := ZnRequest get: 'https://example.com/'.
+	response := ZnResponse ok: (ZnEntity text: 'Hello').
+	{
+		request.
+		response } do: [ :message |
+			message headers
+				at: 'Connection' add: 'keep-alive,' , String tab , 'X-First';
+				at: 'connection' add: 'X-Second' , String tab , ', x-third';
+				at: 'X-First' put: '1';
+				at: 'X-Second' put: '2';
+				at: 'X-Third' put: '3';
+				at: 'X-End' put: '4' ].
+	{
+		(self headersOf: request).
+		(self headersOfResponse: response) } do: [ :headers |
+			names := headers collect: [ :each | each key ] thenSelect: [ :each | each beginsWith: 'x-' ].
+			self assert: names equals: #( 'x-end' ) ]
+]
+
 { #category : 'tests - responses' }
 H2ZincTest >> testLineBreakInHeader [
 

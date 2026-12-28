@@ -4,6 +4,10 @@ I read the frames of a connection, one after the other. I refuse a frame that is
 A block that never ends would fill the memory (CVE-2024-27316). So the limits of the connection say how large it can be, and in how many CONTINUATION frames it can come.
 
 When nothing has come yet I ask the connection to wait, for it knows how long.
+
+- busyMilliseconds: how long the frames have kept the processor, since I last waited;
+- resumedAt: when the transport last gave me bytes, or when I last waited. nil before the first time.
+
 "
 Class {
 	#name : 'H2FrameReader',
@@ -15,7 +19,9 @@ Class {
 		'bytes',
 		'start',
 		'stop',
-		'startedAt'
+		'startedAt',
+		'resumedAt',
+		'busyMilliseconds'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -45,6 +51,15 @@ H2FrameReader class >> largestSize [
 H2FrameReader >> available [
 
 	^ stop - start + 1
+]
+
+{ #category : 'private' }
+H2FrameReader >> giveWay [
+	"The other side is faster than I am, so I never wait for it. The other connections and the process that writes get their turn here. The handlers have a lower priority than I have. So after 20 ms of work they get some time too, half as much as I had."
+
+	busyMilliseconds < 20 ifTrue: [ ^ Processor yield ].
+	(busyMilliseconds // 2 min: 50) milliSeconds wait.
+	self noteWait
 ]
 
 { #category : 'initialization' }
@@ -134,6 +149,13 @@ H2FrameReader >> nextRaw [
 ]
 
 { #category : 'private' }
+H2FrameReader >> noteWait [
+
+	busyMilliseconds := 0.
+	resumedAt := Time millisecondClockValue
+]
+
+{ #category : 'private' }
 H2FrameReader >> readRestOf: aHeadersFrame [
 	"No other frame can come before the block has ended (RFC 9113, 6.10)."
 
@@ -154,16 +176,19 @@ H2FrameReader >> readRestOf: aHeadersFrame [
 
 { #category : 'private' }
 H2FrameReader >> receiveMore: count [
-	"The other side can be faster than we are. Then I never wait, so the other connections and the process that writes get their turn here."
+	"The time in the transport is no work of mine, for some transports wait."
 
 	| received |
+	busyMilliseconds := resumedAt ifNil: [ 0 ] ifNotNil: [ busyMilliseconds + (Time millisecondsSince: resumedAt) ].
 	self makeRoomFor: count.
 	received := transport receiveInto: bytes startingAt: stop + 1.
+	resumedAt := Time millisecondClockValue.
 	stop := stop + received.
-	received > 0 ifTrue: [ ^ Processor yield ].
+	received > 0 ifTrue: [ ^ self giveWay ].
 	transport isOpen ifFalse: [ H2TransportError signal: 'The other side has closed the connection' ].
-	(startedAt isNil and: [ self available > 0 ]) ifTrue: [ startedAt := Time millisecondClockValue ].
-	connection waitForInput
+	(startedAt isNil and: [ self available > 0 ]) ifTrue: [ startedAt := resumedAt ].
+	connection waitForInput.
+	self noteWait
 ]
 
 { #category : 'private' }
@@ -205,4 +230,11 @@ H2FrameReader >> startsWith: aByteArray [
 H2FrameReader >> uint16At: anInteger [
 
 	^ ((bytes at: anInteger) bitShift: 8) + (bytes at: anInteger + 1)
+]
+
+{ #category : 'private' }
+H2FrameReader >> unreadBytes [
+	"What has come and that I have not used."
+
+	^ bytes copyFrom: start to: stop
 ]

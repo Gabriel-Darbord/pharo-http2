@@ -16,6 +16,20 @@ H2OpenSSLLibraryTest >> testDoesNotFindAFileThatIsNotThere [
 ]
 
 { #category : 'tests' }
+H2OpenSSLLibraryTest >> testFindsAnInstalledOpenSSLOnWindows [
+
+	| programs |
+	programs := FileSystem memory root / 'Program Files'.
+	#( 'OpenSSL-Win64' 'FireDaemon OpenSSL 3' 'Pharo' ) do: [ :each | (programs / each) ensureCreateDirectory ].
+	self
+		assert: ((H2LibSSL uniqueInstance installedDirectoriesIn: programs) collect: [ :each | each relativeTo: programs ])
+		equals:
+		({ 'OpenSSL-Win64/bin'. 'OpenSSL-Win64'. 'FireDaemon OpenSSL 3/bin'. 'FireDaemon OpenSSL 3' } collect: [ :each |
+			 Path from: each ]).
+	self assertEmpty: (H2LibSSL uniqueInstance installedDirectoriesIn: programs / 'none')
+]
+
+{ #category : 'tests' }
 H2OpenSSLLibraryTest >> testHasATextForAnErrorWithoutAName [
 
 	| crypto |
@@ -50,6 +64,15 @@ H2OpenSSLLibraryTest >> testHasOneUserAlsoAfterADeadline [
 ]
 
 { #category : 'tests' }
+H2OpenSSLLibraryTest >> testLooksBesideTheVirtualMachineFirstOnWindows [
+
+	| candidates |
+	candidates := H2LibCrypto uniqueInstance windowsCandidatesOfVersion: '1.1'.
+	self assert: candidates first equals: (Smalltalk vm binary parent / 'libcrypto-1_1-x64.dll') fullName.
+	candidates do: [ :each | self assert: each asFileReference basename equals: 'libcrypto-1_1-x64.dll' ]
+]
+
+{ #category : 'tests' }
 H2OpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
 	"The first name has no directory. This also runs on Windows, whose paths have another separator."
 
@@ -62,11 +85,29 @@ H2OpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
 ]
 
 { #category : 'tests' }
-H2OpenSSLLibraryTest >> testLooksOnlyBesideTheVirtualMachineOnWindows [
+H2OpenSSLLibraryTest >> testStopsItsUserWhenTheImageIsStartedAgain [
+	"The user would go on with addresses that Pharo has made null. An image that was only saved goes on as before."
 
-	self
-		assert: (H2LibCrypto uniqueInstance windowsCandidatesOfVersion: '1.1')
-		equals: { (Smalltalk vm binary parent / 'libcrypto-1_1-x64.dll') fullName }
+	| results done |
+	results := OrderedCollection new.
+	done := Semaphore new.
+	#( true false ) do: [ :isImageStarting |
+			| leave |
+			leave := Semaphore new.
+			[
+				results add: ([
+						 H2OpenSSLLibrary critical: [
+								 leave wait.
+								 'finished' ] ]
+						 on: H2TLSError
+						 do: [ :error | error messageText ]).
+				done signal ] forkAt: Processor activePriority + 1.
+			H2OpenSSLLibrary startUp: isImageStarting.
+			leave signal.
+			self deny: (done waitTimeoutSeconds: 5) ].
+	self assert: results asArray equals: {
+			H2TLSError imageRestarted messageText.
+			'finished' }
 ]
 
 { #category : 'tests' }

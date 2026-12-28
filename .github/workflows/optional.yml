@@ -1,8 +1,9 @@
 name: Optional CI
 
 # The jobs that no merge waits for, because something else than this
-# repository can break them: Pharo 15 is the development version. They run on
-# the same changes as CI and show on the pull request.
+# repository can break them: Pharo 15 is the development version, and the
+# servers of the check sites are on the Internet. They run on the same changes
+# as CI and show on the pull request.
 
 on:
   push:
@@ -58,4 +59,26 @@ jobs:
       - run: checks/run.sh
         env:
           PHARO: ${{ matrix.pharo }}
+        timeout-minutes: 45
+
+  # The curl of these systems asks the system about a certificate, as the
+  # client does.
+  sites:
+    needs: changes
+    if: needs.changes.outputs.pharo == 'true'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos, windows ]
+    runs-on: ${{ matrix.os }}-latest
+    name: Known sites on ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.12.21
+          enable-cache: false
+      - run: checks/run.sh sites
+        shell: bash
         timeout-minutes: 45

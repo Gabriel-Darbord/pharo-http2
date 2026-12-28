@@ -18,11 +18,25 @@ Class {
 	#tag : 'Transport'
 }
 
+{ #category : 'accessing' }
+H2Transport >> applicationProtocol [
+	"What both sides have agreed to speak in the TLS handshake (ALPN), such as h2. nil when they have not said it. Ask when I am prepared."
+
+	^ nil
+]
+
 { #category : 'closing' }
 H2Transport >> close [
 	"Ends the connection so that the other side still gets the last bytes."
 
 	self subclassResponsibility
+]
+
+{ #category : 'closing' }
+H2Transport >> closeAtOnce [
+	"For another side that only learns from the end of the connection that nothing more comes. It still gets my last bytes, unless it goes on sending."
+
+	self close
 ]
 
 { #category : 'closing' }

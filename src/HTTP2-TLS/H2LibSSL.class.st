@@ -45,6 +45,13 @@ H2LibSSL >> certificateStoreOfContext: context [
 	^ self ffiCall: #( void * SSL_CTX_get_cert_store #( void * context ) )
 ]
 
+{ #category : 'connection' }
+H2LibSSL >> chainOfConnection: ssl [
+	"A stack of all that the other side has sent. For a client, the certificate of the server is the first one. Null when there is none. It belongs to the connection."
+
+	^ self ffiCall: #( void * SSL_get_peer_cert_chain #( void * ssl ) )
+]
+
 { #category : 'context - certificate' }
 H2LibSSL >> checkPrivateKeyOfContext: context [
 

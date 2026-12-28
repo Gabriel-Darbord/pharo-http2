@@ -141,11 +141,12 @@ H2MessageWriter >> initializeMessage: aZnMessage leading: associations checkedBy
 
 { #category : 'private' }
 H2MessageWriter >> namesInConnectionHeader [
-	"RFC 9110, 7.6.1"
+	"There can be several of these headers."
 
-	| names |
-	names := message headers singleAt: 'Connection' ifAbsent: [ ^ #(  ) ].
-	^ (names asLowercase findTokens: ', ') asArray
+	| values |
+	values := OrderedCollection new.
+	message headersDo: [ :key :value | (key sameAs: 'connection') ifTrue: [ values add: value asString ] ].
+	^ H2HeaderList connectionOptionsIn: values
 ]
 
 { #category : 'writing' }

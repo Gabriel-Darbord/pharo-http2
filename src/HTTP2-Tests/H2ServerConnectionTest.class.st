@@ -80,6 +80,18 @@ H2ServerConnectionTest >> post: streamId [
 ]
 
 { #category : 'helpers' }
+H2ServerConnectionTest >> prepareServing: aBlock [
+	"The connection does not run yet."
+
+	| ends |
+	ends := H2MemoryTransport pair.
+	server := H2ScriptedServer handler: aBlock.
+	peer := H2RawPeer on: ends first.
+	connection := H2ServerConnection on: ends second limits: limits.
+	connection server: server
+]
+
+{ #category : 'helpers' }
 H2ServerConnectionTest >> readSlowly: anInteger [
 	"The windows are open, and the network takes a little every few milliseconds. Answers how many bytes of so many came."
 
@@ -215,12 +227,7 @@ H2ServerConnectionTest >> shakeHands [
 { #category : 'helpers' }
 H2ServerConnectionTest >> startServing: aBlock [
 
-	| ends |
-	ends := H2MemoryTransport pair.
-	server := H2ScriptedServer handler: aBlock.
-	peer := H2RawPeer on: ends first.
-	connection := H2ServerConnection on: ends second limits: limits.
-	connection server: server.
+	self prepareServing: aBlock.
 	connection startAt: Processor userInterruptPriority
 ]
 
@@ -366,6 +373,17 @@ H2ServerConnectionTest >> testCompleteAnswerIsNotAbandoned [
 	(Delay forMilliseconds: 50) wait.
 	self deny: isAbandoned.
 	goOn signal
+]
+
+{ #category : 'tests' }
+H2ServerConnectionTest >> testConnectionOfAnOlderVersion [
+	"A new version can be loaded before the connection starts. It has nil for what is new, and speaks HTTP/2 only."
+
+	self prepareServing: [ :stream | self answerHelloOn: stream ].
+	connection instVarNamed: #acceptsHTTP11 put: nil.
+	connection startAt: Processor userInterruptPriority.
+	self shakeHands.
+	self deny: connection isOver
 ]
 
 { #category : 'tests' }
@@ -1532,6 +1550,7 @@ H2ServerConnectionTest >> testWrongBlock [
 
 { #category : 'tests' }
 H2ServerConnectionTest >> testWrongPreface [
+	"The server has not said that a client may speak HTTP/1.1."
 
 	self startServing: [ :stream | stream cancel ].
 	peer sendBytes: 'GET / HTTP/1.1' asByteArray.

@@ -9,6 +9,19 @@ Class {
 	#tag : 'TLS'
 }
 
+{ #category : 'helpers' }
+H2TLSSessionTest >> serveOffering: names to: anH2ServerTLSSettings [
+	"The client takes HTTP/1.1."
+
+	self freeSessions.
+	serverContext := anH2ServerTLSSettings context.
+	client := (H2TestClientTLSContext settings: self clientSettings with: [ :new | new offeredProtocols: names ])
+		          newSessionFor: 'localhost'
+		          speaking: 'http/1.1'.
+	server := serverContext newSession.
+	self finishHandshake
+]
+
 { #category : 'tests' }
 H2TLSSessionTest >> testBytesCanComeInPiecesOfEverySize [
 	"From the handshake on, with a change of keys in the middle."
@@ -48,10 +61,12 @@ H2TLSSessionTest >> testChoosesHTTP2AmongOthers [
 	{
 		(offer -> 10).
 		(#[ 2 104 50 ] , offer -> 1).
+		(#[ 2 104 51 ] , (offer first: 9) -> 0).
 		(#[ 3 104 50 99 ] -> 0).
 		(#[ 4 2 104 50 9 ] -> 0).
 		(#[ 200 104 50 ] -> 0).
-		(#[  ] -> 0) } do: [ :each | self assert: (H2ServerTLSContext positionOfProtocolIn: each key) equals: each value ]
+		(#[  ] -> 0) } do: [ :each | self assert: (H2ServerTLSContext positionOf: 'h2' in: each key) equals: each value ].
+	self assert: (H2ServerTLSContext positionOf: 'http/1.1' in: #[ 2 104 51 ] , offer) equals: 4
 ]
 
 { #category : 'tests' }
@@ -63,6 +78,17 @@ H2TLSSessionTest >> testDataInBuffersThatItFills [
 			| data |
 			data := ByteArray new: size withAll: 7.
 			H2TLSRecordCount maximumWithoutData + 10 timesRepeat: [ self assert: (self send: data from: client to: server) equals: data ] ]
+]
+
+{ #category : 'tests' }
+H2TLSSessionTest >> testHTTP11WhenTheServerAcceptsIt [
+
+	#( #( 'http/1.1' ) #( 'http/1.0' 'http/1.1' ) #(  ) ) do: [ :names |
+			self serveOffering: names to: (self serverSettings
+					 acceptHTTP11;
+					 yourself).
+			self assert: server isEstablished.
+			self assert: server applicationProtocol equals: (names ifNotEmpty: [ 'http/1.1' ] ifEmpty: [ nil ]) ]
 ]
 
 { #category : 'tests' }
@@ -109,6 +135,19 @@ H2TLSSessionTest >> testRefusesChangesOfKeysWithoutEnd [
 		whoseDescriptionIncludes: 'too many messages'
 		description: 'Each change of keys costs time'.
 	self should: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ] raise: H2TLSError
+]
+
+{ #category : 'tests' }
+H2TLSSessionTest >> testRefusesHTTP11 [
+	"A server that serves nothing but HTTP/2 does not have to say so."
+
+	#( #( 'http/1.1' ) #(  ) ) do: [ :names |
+			self
+				should: [ self serveOffering: names to: self serverSettings ]
+				raise: H2TLSError
+				whoseDescriptionIncludes: 'does not ask for HTTP/2'
+				description: 'It says what is missing'.
+			self deny: server isEstablished ]
 ]
 
 { #category : 'tests' }

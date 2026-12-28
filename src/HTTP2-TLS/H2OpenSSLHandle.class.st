@@ -49,11 +49,15 @@ H2OpenSSLHandle >> finalize [
 
 { #category : 'freeing' }
 H2OpenSSLHandle >> free [
+	"When the image is started again in the middle of this, the memory is gone and nothing is left to do."
 
-	H2OpenSSLLibrary critical: [
-			self isFree ifFalse: [
-					library perform: freeSelector with: address.
-					address beNull ] ]
+	[
+		H2OpenSSLLibrary critical: [
+				self isFree ifFalse: [
+						library perform: freeSelector with: address.
+						address beNull ] ] ]
+		on: H2TLSError
+		do: [ :error | self isFree ifFalse: [ error pass ] ]
 ]
 
 { #category : 'testing' }

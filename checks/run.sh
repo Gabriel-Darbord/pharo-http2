@@ -6,6 +6,10 @@
 #
 # The checks: hpack h2spec peers nginx random hostile timing memory
 #
+# Three more run only when they are named: tests, which are those of the image, sites,
+# which needs the Internet, and trust, which changes whom this computer trusts. It runs
+# only in CI, on Windows. macOS lets nobody change that without a dialog.
+#
 # It downloads the newest image and VM of that Pharo. To use others:
 #
 #   HTTP2_IMAGE=some.image HTTP2_VM=/path/to/pharo checks/run.sh
@@ -13,16 +17,16 @@
 # The image is copied and not changed. EXCHANGES, CONNECTIONS and REQUESTS are how
 # many the checks random, hostile and memory make, SEED begins their random numbers.
 #
-# Needs curl with HTTP/2, git, openssl, unzip and uv (https://docs.astral.sh/uv/), and
-# docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
+# Needs curl with HTTP/2 (or its path in $CURL), git, openssl, unzip and uv
+# (https://docs.astral.sh/uv/), and docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
 # Everything else is in a temporary directory, which is removed at the end with all
 # processes. Every server listens on this machine only.
+#
+# On Windows it runs in Git Bash.
 set -euo pipefail
 
 HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
 H2SPEC=2.6.0
-H2SPEC_SHA256_darwin=981cb9f90a6f5e36300063022bd4eb7438d3dcf66d63a146a8541359697d1601
-H2SPEC_SHA256_linux=157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318
 NGINX=nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 checks=${*:-hpack h2spec peers nginx random hostile timing memory}
@@ -31,13 +35,28 @@ exchanges=${EXCHANGES:-10000}
 connections=${CONNECTIONS:-50000}
 requests=${REQUESTS:-100000}
 seed=${SEED:-1}
+curl=${CURL:-curl}
 
-here=$(cd "$(dirname "$0")" && pwd)
-checkout=$(dirname "$here")
+case $(uname -s) in
+	Darwin) system=darwin ;;
+	MINGW* | MSYS*) system=windows ;;
+	*) system=linux ;;
+esac
+
+# The path of a directory as every program understands it: C:/Users on Windows, where
+# only the shell knows /c/Users.
+path_of() {
+	if [ $system = windows ]; then cygpath -am "$1"; else (cd "$1" && pwd); fi
+}
+# So the shell has no path to translate, and must not take /CN=localhost for one.
+[ $system != windows ] || export MSYS2_ARG_CONV_EXCL='*'
+
+here=$(path_of "$(dirname "$0")")
+checkout=$(path_of "$here/..")
 cache=${HTTP2_CACHE:-$HOME/.cache/pharo-http2}
 mkdir -p "$cache"
-cache=$(cd "$cache" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/pharo-http2.XXXXXX")
+cache=$(path_of "$cache")
+work=$(path_of "$(mktemp -d "${TMPDIR:-/tmp}/pharo-http2.XXXXXX")")
 pids=''
 container=''
 
@@ -62,7 +81,7 @@ trap 'exit 143' TERM
 # What the servers of the check have said. In CI nobody can look into the directory.
 show_logs() {
 	local log
-	for log in pharo python hostile; do
+	for log in pharo python hostile system; do
 		[ -s "$work/$log.log" ] || continue
 		echo "--- $log.log"
 		tail -40 "$work/$log.log"
@@ -155,23 +174,37 @@ checksum() {
 	if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
+# Windows has a tar that reads zip files, and Git Bash has no unzip.
+unpack() {
+	if [ $system = windows ]; then
+		mkdir -p "$2"
+		"$(cygpath -m -S)/tar.exe" -xf "$1" -C "$2"
+	else
+		unzip -q "$1" -d "$2"
+	fi
+}
+
 prepare_pharo() {
+	local vm_system
 	if [ -n "${HTTP2_IMAGE:-}" ]; then
 		vm=${HTTP2_VM:?HTTP2_VM is the VM for HTTP2_IMAGE}
-		vm=$(cd "$(dirname "$vm")" && pwd)/$(basename "$vm")
+		vm=$(path_of "$(dirname "$vm")")/$(basename "$vm")
 		cp "$HTTP2_IMAGE" "$work/image/pharo.image"
 		cp "${HTTP2_IMAGE%.image}.changes" "$work/image/pharo.changes"
 		cp "$(dirname "$HTTP2_IMAGE")"/*.sources "$work/image/"
 	else
+		vm_system=$(uname -s)
+		[ $system != windows ] || vm_system=Windows
 		curl -fsSL --retry 3 -o "$work/image.zip" "https://files.pharo.org/image/$pharo/latest-64.zip"
 		curl -fsSL --retry 3 -o "$work/vm.zip" \
-			"https://files.pharo.org/get-files/$pharo/pharo-vm-$(uname -s)-$(uname -m)-stable.zip"
-		unzip -q "$work/image.zip" -d "$work/image"
-		unzip -q "$work/vm.zip" -d "$work/vm"
+			"https://files.pharo.org/get-files/$pharo/pharo-vm-$vm_system-$(uname -m)-stable.zip"
+		unpack "$work/image.zip" "$work/image"
+		unpack "$work/vm.zip" "$work/vm"
 		mv "$work"/image/*.image "$work/image/pharo.image"
 		mv "$work"/image/*.changes "$work/image/pharo.changes"
-		case $(uname -s) in
-			Darwin) vm=$work/vm/Pharo.app/Contents/MacOS/Pharo ;;
+		case $system in
+			darwin) vm=$work/vm/Pharo.app/Contents/MacOS/Pharo ;;
+			windows) vm=$work/vm/PharoConsole.exe ;;
 			*) vm=$work/vm/pharo ;;
 		esac
 	fi
@@ -180,7 +213,7 @@ prepare_pharo() {
 		baseline: 'HTTP2';
 		repository: 'tonel://$checkout/src';
 		onConflictUseIncoming;
-		load: 'checks'.
+		load: 'all'.
 		SystemVersion current asString" >"$work/load.log" || {
 		tail -60 "$work/load.log" >&2
 		return 1
@@ -200,9 +233,11 @@ client() {
 	within "$1" "$vm" --headless "$(image_for client)" eval "($2) asString trimBoth" | sed "s/^'//; s/'\$//"
 }
 
+# With the certificate of this directory.
 serve_pharo() {
+	local directory=${1:-$work/certificate}
 	serve pharo "$vm" --headless "$(image_for server)" eval \
-		"H2CheckServer runWithCertificate: '$work/certificate/server.pem' key: '$work/certificate/server.key'"
+		"H2CheckServer runWithCertificate: '$directory/server.pem' key: '$directory/server.key'"
 }
 
 prepare_certificate() {
@@ -223,13 +258,73 @@ python() {
 
 # --- The checks
 
+check_tests() {
+	within 900 "$vm" --headless "$(image_for client)" test --no-xterm --fail-on-failure HTTP2-HPACK-Tests HTTP2-Tests
+}
+
+# An authority that the system learns to trust, then distrusts, then forgets.
+check_trust() {
+	local authority=$work/trust/authority.pem
+	[ $system = windows ] || { echo "trust runs only on Windows" >&2; return 1; }
+	[ -n "${CI:-}" ] || { echo "trust changes whom this computer trusts, so it runs only in CI" >&2; return 1; }
+	prepare_authority "$work/trust"
+	serve_pharo "$work/trust"
+	client_says refused "an unknown authority"
+	system_trusts "$authority"
+	client_says accepted "an authority that was added to the system"
+	system_distrusts "$authority"
+	client_says refused "an authority that the system distrusts"
+	system_forgets
+	client_says refused "an authority that was removed from the system"
+	serves_still
+}
+
+# The authority, and a certificate of it for a server. Its name is of this run only.
+prepare_authority() {
+	mkdir "$1"
+	authority_name="HTTP2 check $(basename "$work")"
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$authority_name" \
+		-addext 'keyUsage=critical,keyCertSign,cRLSign' \
+		-keyout "$1/authority.key" -out "$1/authority.pem" 2>"$work/openssl.log"
+	openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout "$1/server.key" -out "$1/server.csr" 2>>"$work/openssl.log"
+	printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' >"$1/extensions"
+	openssl x509 -req -in "$1/server.csr" -CA "$1/authority.pem" -CAkey "$1/authority.key" -CAcreateserial \
+		-days 2 -extfile "$1/extensions" -out "$1/server.pem" 2>>"$work/openssl.log"
+}
+
+# The system may need a moment before all its parts know about a change.
+client_says() {
+	local expected=$1 answer=
+	for _ in 1 2 3 4 5; do
+		answer=$(client 60 "[ (H2Client to: 'https://localhost:$tls') get: '/'. 'accepted' ]
+			on: H2TLSError do: [ :error | 'refused: ' , error messageText ]")
+		[ "${answer%%:*}" != "$expected" ] || { echo "$2: $answer"; return 0; }
+		sleep 2
+	done
+	echo "$2 should be $expected, but: $answer" >&2
+	return 1
+}
+
+system_trusts() {
+	certutil.exe -f -addstore Root "$1" >>"$work/system.log"
+}
+
+system_distrusts() {
+	certutil.exe -f -addstore Disallowed "$1" >>"$work/system.log"
+}
+
+system_forgets() {
+	certutil.exe -delstore Disallowed "$authority_name" >>"$work/system.log"
+	certutil.exe -delstore Root "$authority_name" >>"$work/system.log"
+}
+
 check_hpack() {
 	local cases=$cache/hpack-test-case-$HPACK_CASES
 	if [ ! -d "$cases" ]; then
 		git init -q "$work/cases"
 		git -C "$work/cases" fetch -q --depth 1 https://github.com/http2jp/hpack-test-case "$HPACK_CASES"
 		git -C "$work/cases" checkout -q FETCH_HEAD
-		mv "$work/cases" "$cases"
+		cp -R "$work/cases" "$cases" # Windows can refuse to move what git has just written.
 	fi
 	client 600 "(HPACKStories in: '$cases' asFileReference) checkDecoder"
 	client 300 "((HPACKStories in: '$cases' asFileReference) writeEncodedTo: '$work/encoded' asFileReference) asString , ' blocks written'"
@@ -237,15 +332,26 @@ check_hpack() {
 }
 
 check_h2spec() {
-	local system=linux sum=$H2SPEC_SHA256_linux h2spec=$cache/h2spec-$H2SPEC
-	[ "$(uname -s)" = Linux ] || system=darwin sum=$H2SPEC_SHA256_darwin
+	local sum h2spec=$cache/h2spec-$H2SPEC archive=h2spec_${system}_amd64.tar.gz
+	case $system in
+		darwin) sum=981cb9f90a6f5e36300063022bd4eb7438d3dcf66d63a146a8541359697d1601 ;;
+		windows)
+			h2spec=$h2spec.exe archive=h2spec_windows_amd64.zip
+			sum=57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697 ;;
+		*) sum=157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318 ;;
+	esac
 	if [ ! -x "$h2spec" ]; then
-		curl -fsSL --retry 3 -o "$work/h2spec.tar.gz" \
-			"https://github.com/summerwind/h2spec/releases/download/v$H2SPEC/h2spec_${system}_amd64.tar.gz"
-		[ "$(checksum "$work/h2spec.tar.gz")" = "$sum" ] || { echo "This is not the h2spec expected" >&2; return 1; }
+		curl -fsSL --retry 3 -o "$work/$archive" \
+			"https://github.com/summerwind/h2spec/releases/download/v$H2SPEC/$archive"
+		[ "$(checksum "$work/$archive")" = "$sum" ] || { echo "This is not the h2spec expected" >&2; return 1; }
 		mkdir "$work/h2spec"
-		tar -xzf "$work/h2spec.tar.gz" -C "$work/h2spec"
-		mv "$work/h2spec/h2spec" "$h2spec"
+		if [ $system = windows ]; then
+			unpack "$work/$archive" "$work/h2spec"
+			mv "$work/h2spec/h2spec.exe" "$h2spec"
+		else
+			tar -xzf "$work/$archive" -C "$work/h2spec"
+			mv "$work/h2spec/h2spec" "$h2spec"
+		fi
 	fi
 	serve_pharo
 	h2spec_with "without TLS" "$h2spec" -h localhost -p "$plain" --strict
@@ -264,20 +370,28 @@ h2spec_with() {
 
 check_peers() {
 	serve_pharo
-	check_curl "http://localhost:$plain" --http2-prior-knowledge
-	check_curl "https://localhost:$tls" --http2 --cacert "$certificate"
+	check_curl "http://localhost:$plain" 1.1 --http1.1
+	check_curl "http://localhost:$plain" 1.1 --http2 # It asks to change to HTTP/2, which RFC 9113 has dropped.
+	check_curl "http://localhost:$plain" 2 --http2-prior-knowledge
+	check_curl "https://localhost:$tls" 1.1 --http1.1
+	check_curl "https://localhost:$tls" 2 --http2
+	check_curl "https://localhost:$tls" 2 --http2-prior-knowledge
 	within 120 python httpx_client.py "$plain" "$tls" "$certificate"
 	serves_still
 }
 
+# With this option, curl has to speak this version and to get the answers that are right.
+# What begins with @ or has braces is in a file, for the curl of MSYS2 would expand it.
 check_curl() {
-	local url=$1 version
-	shift
+	local url=$1 expected=$2 option=$3 version
 	head -c 5000000 /dev/urandom >"$work/sent"
-	version=$(curl -fsS --max-time 60 "$@" --data-binary "@$work/sent" -o "$work/received" -w '%{http_version}' "$url/echo")
+	printf 'data-binary = "@%s"\nwrite-out = "%%{http_version}"\n' "$work/sent" >"$work/curl.config"
+	version=$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" -K "$work/curl.config" \
+		-o "$work/received" "$url/echo")
 	cmp "$work/sent" "$work/received"
-	[ "$version" = 2 ] || { echo "curl spoke HTTP/$version" >&2; return 1; }
-	echo "$(curl --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p'), ${url%%:*}: 5 MB in both directions"
+	[ "$version" = "$expected" ] || { echo "curl $option spoke HTTP/$version" >&2; return 1; }
+	[ "$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" "$url/")" = Hello ]
+	echo "$("$curl" --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p') $option, ${url%%:*}: HTTP/$version, 5 MB in both directions"
 }
 
 check_nginx() {
@@ -288,7 +402,7 @@ check_nginx() {
 	port_of() { docker port "$container" "$1" | sed -n '1s/.*://p'; }
 	plain_port=$(port_of 8080) tls_port=$(port_of 8443) old_port=$(port_of 8444)
 	for _ in $(seq 100); do
-		curl -fsS --http2-prior-knowledge -o /dev/null "http://localhost:$plain_port/hello" 2>/dev/null && break
+		"$curl" -fsS --http2-prior-knowledge -o /dev/null "http://localhost:$plain_port/hello" 2>/dev/null && break
 		sleep 0.1
 	done
 	client 300 "(H2NginxCheck authorities: '$certificate')
@@ -310,8 +424,10 @@ check_random() {
 
 check_hostile() {
 	serve_pharo
-	within 600 python hostile.py attacks "$plain" "$whole" "$server_pid"
-	within 1800 python hostile.py clients "$plain" "$tls" "$connections" "$server_pid" "$seed"
+	local process=$server_pid
+	[ $system != windows ] || process=$(cat "/proc/$server_pid/winpid") # The number that Windows knows.
+	within 600 python hostile.py attacks "$plain" "$whole" "$process"
+	within 1800 python hostile.py clients "$plain" "$tls" "$connections" "$process" "$seed"
 	serves_still
 	serve hostile uv run --quiet --script "$here/hostile.py" server "$seed"
 	client 900 "(H2HostileServers to: 'http://localhost:$plain') run: $((connections / 10))"
@@ -325,6 +441,14 @@ check_timing() {
 check_memory() {
 	serve_pharo
 	client 1800 "(H2ManyRequests to: 'http://localhost:$plain') run: $requests"
+}
+
+# The curl of the system, not one that was installed: only that one asks the system.
+check_sites() {
+	local curl=$curl
+	[ $system != darwin ] || curl=/usr/bin/curl
+	[ $system != windows ] || curl=$(cygpath -m -S)/curl.exe
+	within 900 python sites.py "$curl" "$vm" --headless "$(image_for client)" eval
 }
 
 mkdir "$work/image"

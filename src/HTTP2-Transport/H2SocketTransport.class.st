@@ -26,6 +26,21 @@ H2SocketTransport class >> addressOf: hostName within: seconds [
 		  do: [ H2TransportError signal: 'No address was found for ' , hostName ]
 ]
 
+{ #category : 'private' }
+H2SocketTransport class >> connectOnWindows: aSocket to: address port: port within: seconds [
+	"There the virtual machine never tells that nobody accepts the connection. But a socket that Windows has given up has no address of the other side any more, and one that still waits has it."
+
+	| start |
+	start := Time millisecondClockValue.
+	aSocket connectNonBlockingTo: address port: port.
+	[
+		aSocket waitForConnectionFor: 0.1 ifClosed: [ ConnectionClosed signal: 'The connection was refused' ] ifTimedOut: [ ].
+		aSocket isConnected ] whileFalse: [
+			(aSocket remoteAddress allSatisfy: [ :each | each = 0 ]) ifTrue: [
+				ConnectionClosed signal: 'Nobody has accepted the connection' ].
+			(Time millisecondsSince: start) > (seconds * 1000) ifTrue: [ ConnectionTimedOut signal: 'There was no answer in time' ] ]
+]
+
 { #category : 'instance creation' }
 H2SocketTransport class >> connectTo: hostName port: port within: seconds [
 	"Signals H2TransportError when there is no connection after this time."
@@ -33,7 +48,15 @@ H2SocketTransport class >> connectTo: hostName port: port within: seconds [
 	| socket address |
 	address := self addressOf: hostName within: seconds.
 	socket := Socket newTCP.
-	[ socket connectTo: address port: port waitForConnectionFor: seconds ]
+	[
+		OSPlatform current isWindows
+			ifTrue: [
+					self
+						connectOnWindows: socket
+						to: address
+						port: port
+						within: seconds ]
+			ifFalse: [ socket connectTo: address port: port waitForConnectionFor: seconds ] ]
 		on: Error
 		do: [ :error |
 				socket destroy.
@@ -75,6 +98,16 @@ H2SocketTransport class >> shortLingerMilliseconds [
 H2SocketTransport >> close [
 
 	self closeWithin: self class lingerMilliseconds
+]
+
+{ #category : 'closing' }
+H2SocketTransport >> closeAtOnce [
+	"I read what is here already, for the reason that #closeWithin: gives, but not for ever."
+
+	| rest |
+	rest := ByteArray new: 4096.
+	16 timesRepeat: [ (self receiveInto: rest startingAt: 1) = 0 ifTrue: [ ^ self destroy ] ].
+	self destroy
 ]
 
 { #category : 'closing' }

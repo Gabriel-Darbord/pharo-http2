@@ -59,10 +59,22 @@ H2TLSTransport class >> on: anH2SocketTransport session: anH2TLSSession [
 	^ self basicNew initializeTransport: anH2SocketTransport session: anH2TLSSession
 ]
 
+{ #category : 'accessing' }
+H2TLSTransport >> applicationProtocol [
+
+	^ session applicationProtocol
+]
+
 { #category : 'closing' }
 H2TLSTransport >> close [
 
 	self endBefore: [ transport close ]
+]
+
+{ #category : 'closing' }
+H2TLSTransport >> closeAtOnce [
+
+	self endBefore: [ transport closeAtOnce ]
 ]
 
 { #category : 'closing' }
@@ -115,13 +127,18 @@ H2TLSTransport >> grown: aByteArray [
 
 { #category : 'handshake' }
 H2TLSTransport >> handshakeWithin: seconds [
+	"The system can take a part of the time to judge the certificate of a server."
 
 	| start rest |
 	start := Time millisecondClockValue.
-	[ self prepare ] whileFalse: [
+	rest := (seconds * 1000) rounded.
+	[
+		session secondsToWait: rest / 1000.
+		self prepare ] whileFalse: [
 			rest := (seconds * 1000) rounded - (Time millisecondsSince: start).
 			rest > 0 ifFalse: [ H2TLSError signal: ('The TLS handshake was not finished after {1} s' format: { seconds }) ].
-			self waitForInput: rest ]
+			self waitForInput: rest.
+			rest := (seconds * 1000) rounded - (Time millisecondsSince: start) max: 1 ]
 ]
 
 { #category : 'private' }

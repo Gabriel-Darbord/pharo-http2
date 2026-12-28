@@ -81,6 +81,27 @@ bytes find no room ends.
 The limits of Zinc work too: `maximumEntitySize:` for the body of one request, and
 `maximumNumberOfDictionaryEntries:` for the number of headers.
 
+## With HTTP/1.1
+
+The same limits hold for a client of the server that speaks HTTP/1.1. Some of them look
+different there:
+
+- A connection has one request at a time. But a handler can go on after its answer, and counts for
+  `maximumStreams` until it ends. The next request then waits, where HTTP/2 refuses it.
+- `maximumConnections` counts the connections of both protocols together.
+- Where HTTP/2 refuses a stream, the client gets 503, and the connection ends.
+- `maximumHeaderListSize` counts the lines as they come, those for the connection too, with
+  32 bytes more for each. Then it counts the headers that the same request has in HTTP/2. When
+  one of the two is too large, the client gets 431, or the answer of `largeHeadersAnswer:`.
+- `streamWindow` says how much of a body waits for its handler. The server reads no more then.
+- `handshakeSeconds` is the time until the first request is asked for, `transferSeconds` the time
+  for the rest of its headers, and `idleSeconds` the time between two requests. A request that
+  waits for the handler of the one before does not count as silence.
+- There is no PING, so `keepAliveSeconds` has no meaning.
+- A body can come in chunks of one byte, as it can come in DATA frames of one byte. No limit
+  ends such a body: it takes no memory. A connection that sends without a pause stops reading now
+  and then, so the handlers of the other clients get their turn.
+
 ## Known attacks
 
 | Attack | What stops it |
@@ -94,6 +115,7 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances`. One PING for each DATA frame that was sent is free, for some clients measure the network so |
 | SETTINGS frames full of entries ([CVE-2020-11080](https://nvd.nist.gov/vuln/detail/CVE-2020-11080)) | `maximumSettings`, and `nuisances` for those that move the windows of all streams |
 | Changes of the keys of TLS without an end | the records without data are counted. A connection with too many of them ends |
+| Requests that a proxy and this server would read in two ways ("request smuggling") | the server refuses what is not clear, and closes the connection |
 | Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `stallSeconds` and `stallBytes` |
 | Large bodies that are announced and never come | `maximumConnectionBodyBytes` |
 | Silence, or one byte now and then | the times above, and `stallBytes` |

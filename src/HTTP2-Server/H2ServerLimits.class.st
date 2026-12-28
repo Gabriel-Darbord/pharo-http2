@@ -1,5 +1,5 @@
 "
-I add to the limits of one connection those of a whole H2Server.
+I add to the limits of one connection those of a whole H2Server. They hold for HTTP/1.1 too, where the end of the connection or a status such as 503 says what HTTP/2 says with an error.
 
 - maximumConnections: a connection above this number is closed at once.
 - maximumBodyBytes: how many bytes the bodies of all requests may hold together. A request that does not fit any more is refused with REFUSED_STREAM, which says that it can be sent again later.

@@ -3,13 +3,14 @@
 [![Pharo](https://img.shields.io/badge/Pharo-12--15-%23aac9ff.svg)](https://github.com/pharo-project/pharo)
 [![CI](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/pharo-http2/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-A client and a server for HTTP/2. With HTTP/1.1, each request that runs at the
-same time needs a connection of its own. With HTTP/2, all of them share one
-connection, and their headers are compressed.
+A client and a server for HTTP/2, on Linux, macOS and Windows. With HTTP/1.1,
+each request that runs at the same time needs a connection of its own. With
+HTTP/2, all of them share one connection, and their headers are compressed.
 
 The requests, answers and entities are those of
 [Zinc](https://github.com/svenvc/zinc), which every Pharo image has. A handler
-that was written for `ZnServer` runs on this server without change.
+that was written for `ZnServer` runs on this server without change. The server
+speaks HTTP/1.1 on the same port, with the clients that know nothing else.
 
 ## Example
 
@@ -58,7 +59,8 @@ headers alone), `TLS` (connections with TLS, for a program that speaks another
 protocol), `tests`, `checks` and `all`.
 
 TLS uses OpenSSL 3 or 1.1. The virtual machine of Pharo brings one. On Linux,
-the one of the system is used first.
+the one of the system is used first. The client trusts the servers that the
+system trusts.
 
 ## When Zinc is enough
 
@@ -70,21 +72,16 @@ accepts nothing else. [HTTP/2 or Zinc](docs/zinc.md) has the measurements.
 ## What it does not do
 
 - **Server push.** Browsers have removed it.
-- **HTTP/3, and WebSocket over HTTP/2.**
-- **HTTP/1.1 on the port of the server.** A client that knows no HTTP/2 is
-  refused. Run a `ZnServer` beside it, or a proxy in front of it.
+- **HTTP/3 and WebSocket.**
 - **Redirects, cookies and proxies** in the client. `ZnClient` has them.
 - [The table of the RFC](docs/rfc.md) says what else is left out.
-
-It was not run on Windows. The code for Windows is there, but nobody has checked
-it.
 
 ## Documentation
 
 - [Client](docs/client.md): requests, bodies as streams, trailers, cancelling,
   time limits, and connections that end
-- [Server](docs/server.md): handlers, bodies as streams, streams without Zinc,
-  stopping, and what is different from `ZnServer`
+- [Server](docs/server.md): handlers, bodies as streams, clients of HTTP/1.1,
+  streams without Zinc, stopping, and what is different from `ZnServer`
 - [TLS](docs/tls.md): certificates of servers and of clients, their renewal,
   authorities, and servers that only know HTTP/1.1
 - [Limits](docs/limits.md): what a stranger can ask of your image, and the

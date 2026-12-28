@@ -91,6 +91,45 @@ H2LockTest >> testStaysInOrderWhenItsBlockFails [
 ]
 
 { #category : 'tests' }
+H2LockTest >> testStopsNobodyWhenItIsFree [
+
+	lock stopOwnerWith: Error new.
+	self assertIsInOrder
+]
+
+{ #category : 'tests' }
+H2LockTest >> testStopsNobodyWhileTheOneItWokeHasNotRun [
+	"The semaphore is the owner then, and no process."
+
+	| leave hasEntered |
+	leave := Semaphore new.
+	hasEntered := Semaphore new.
+	[ lock critical: [ leave wait ] ] forkAt: Processor activePriority + 1.
+	[ lock critical: [ hasEntered signal ] ] forkAt: Processor activePriority - 1.
+	5 milliSeconds wait.
+	leave signal.
+	lock stopOwnerWith: Error new.
+	self deny: (hasEntered waitTimeoutSeconds: 5).
+	self assertIsInOrder
+]
+
+{ #category : 'tests' }
+H2LockTest >> testStopsTheOwner [
+
+	| failure done |
+	done := Semaphore new.
+	[
+		[ lock critical: [ Semaphore new wait ] ]
+			on: H2TLSError
+			do: [ :error | failure := error ].
+		done signal ] forkAt: Processor activePriority + 1.
+	lock stopOwnerWith: H2TLSError imageRestarted.
+	self deny: (done waitTimeoutSeconds: 5).
+	self assert: failure messageText equals: H2TLSError imageRestarted messageText.
+	self assertIsInOrder
+]
+
+{ #category : 'tests' }
 H2LockTest >> testWakesTheNextWhenTheOneItWokeIsStopped [
 	"The first one is awake, but has not run yet."
 

@@ -11,7 +11,7 @@ does with it.
 | 9113, 8.4 | Server push | The client says that it accepts none, and ends a connection that pushes. The server never pushes. |
 | 9113, 8.5 | CONNECT, for tunnels | The server answers 501. The client cannot send it. |
 | 9113, 5.3 | Priorities | Read and ignored, as the RFC allows. Never sent. All streams take turns. |
-| 9113, 3.1 | The change from HTTP/1.1 to HTTP/2 with `Upgrade` | Not offered. The RFC has made it obsolete. |
+| 9113, 3.1 | The change from HTTP/1.1 to HTTP/2 with `Upgrade` | Not offered. The RFC has made it obsolete. The server ignores it and answers in HTTP/1.1. |
 | 9113, 9.1.1 | One connection for several hosts | An `H2Client` speaks with one host. An answer 421 is an answer like others. |
 | 9113, 10.7 | Padding against guesses from the size | Read, never sent. |
 | 9113, 4.2 | Frames larger than 16,384 bytes | Not accepted, and not sent when the other side accepts them. |
@@ -30,6 +30,7 @@ Frames that are not known are ignored, as the RFC asks.
 | --- | --- | --- |
 | 9113, 3.2 and 3.3 | HTTP/2 over TLS with ALPN, and without TLS when that is known | `H2TLSTransport`, `H2SocketTransport` |
 | 9113, 3.4 | The first bytes and the first SETTINGS | `H2Connection` |
+| 9112 | HTTP/1.1, on the server | `H1ServerConnection`, `H1RequestReader`, `H1AnswerWriter` |
 | 9113, 4 and 6 | All ten kinds of frames, with the checks of each | `H2Frame` and its subclasses |
 | 9113, 5.1 | The states of a stream, and frames that come after its end | `H2Stream`, `H2ClosedStreams` |
 | 9113, 5.2 and 6.9 | Flow control in both directions | `H2Stream`, `H2Connection` |

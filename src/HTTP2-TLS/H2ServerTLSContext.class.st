@@ -3,7 +3,7 @@ I am what the connections of a server share: its certificate and its key, and th
 
 	session := aServerTLSSettings context newSession
 
-During the handshake OpenSSL asks which of the protocols of the client to choose (ALPN, RFC 7301). I choose h2, and refuse a client that offers others only.
+During the handshake OpenSSL asks which of the protocols of the client to choose (ALPN, RFC 7301). I choose h2, or else http/1.1 when my settings accept it, and refuse a client that offers others only.
 
 A client can resume a session with a ticket, which saves the server a signature. Only I can read my tickets, so they end with me. When I ask for certificates I give no ticket: each connection shows its certificate, and each is checked.
 "
@@ -20,29 +20,56 @@ Class {
 }
 
 { #category : 'choosing the protocol' }
-H2ServerTLSContext class >> choose: chosen size: chosenSize from: offered size: offeredSize [
+H2ServerTLSContext class >> choose: chosen size: chosenSize from: offered size: offeredSize acceptingHTTP11: aBoolean [
 	"OpenSSL has checked the form of what the client offers: the size of each name, then the name. The answer points into it. 0 is SSL_TLSEXT_ERR_OK. 2 is SSL_TLSEXT_ERR_ALERT_FATAL: the client gets the alert no_application_protocol (RFC 7301, 3.2)."
 
-	| position |
-	position := self positionOfProtocolIn: (offered copyFrom: 1 to: offeredSize).
+	| names position |
+	names := offered copyFrom: 1 to: offeredSize.
+	position := self positionOf: 'h2' in: names.
+	(position = 0 and: [ aBoolean ]) ifTrue: [ position := self positionOf: 'http/1.1' in: names ].
 	position = 0 ifTrue: [ ^ 2 ].
 	chosen pointerAt: 1 put: offered + position.
-	chosenSize unsignedByteAt: 1 put: 2.
+	chosenSize unsignedByteAt: 1 put: (offered unsignedByteAt: position).
 	^ 0
 ]
 
-{ #category : 'choosing the protocol' }
-H2ServerTLSContext class >> positionOfProtocolIn: aByteArray [
-	"The one of the size before h2. 0 when it is not offered."
+{ #category : 'class initialization' }
+H2ServerTLSContext class >> initialize [
+	"A server can run while a new version of me is loaded. Its context knows the callback by its address, so this one has to live on, and only its block becomes that of the new version."
 
-	| position |
+	ProtocolCallback ifNotNil: [ self prepareCallback: ProtocolCallback ]
+]
+
+{ #category : 'choosing the protocol' }
+H2ServerTLSContext class >> positionOf: aName in: aByteArray [
+	"The one of the size before the name. 0 when it is not there."
+
+	| entry position |
+	entry := (ByteArray with: aName size) , aName asByteArray.
 	position := 1.
 	[ position <= aByteArray size ] whileTrue: [
 			| next |
 			next := position + (aByteArray at: position) + 1.
-			(aByteArray copyFrom: position to: (next - 1 min: aByteArray size)) = #[ 2 104 50 ] ifTrue: [ ^ position ].
+			(aByteArray copyFrom: position to: (next - 1 min: aByteArray size)) = entry ifTrue: [ ^ position ].
 			position := next ].
 	^ 0
+]
+
+{ #category : 'choosing the protocol' }
+H2ServerTLSContext class >> prepareCallback: anFFICallback [
+	"A context that accepts HTTP/1.1 gives an argument that is not null."
+
+	^ anFFICallback
+		  signature:
+			  #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize #, void #* argument ) )
+		  block: [ :ssl :chosen :chosenSize :offered :offeredSize :argument |
+				  self
+					  choose: chosen
+					  size: chosenSize
+					  from: offered
+					  size: offeredSize
+					  acceptingHTTP11: argument isNull not ];
+		  yourself
 ]
 
 { #category : 'choosing the protocol' }
@@ -50,24 +77,24 @@ H2ServerTLSContext class >> protocolCallback [
 	"One for all contexts. OpenSSL knows it by its address, which an image that is started again has lost. I keep it, for Pharo forgets a callback that nobody holds. Who asks holds OpenSSL."
 
 	CallbackSession == Smalltalk session ifFalse: [
-			ProtocolCallback := FFICallback
-				                    signature:
-				                    #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize
-				                          #, void #* argument ) )
-				                    block: [ :ssl :chosen :chosenSize :offered :offeredSize :argument |
-						                    self
-							                    choose: chosen
-							                    size: chosenSize
-							                    from: offered
-							                    size: offeredSize ].
+			ProtocolCallback := self prepareCallback: FFICallback new.
 			CallbackSession := Smalltalk session ].
 	^ ProtocolCallback
+]
+
+{ #category : 'testing' }
+H2ServerTLSContext >> acceptsHTTP11 [
+
+	^ settings acceptsHTTP11
 ]
 
 { #category : 'private' }
 H2ServerTLSContext >> chooseProtocols [
 
-	self ssl setProtocolCallback: H2ServerTLSContext protocolCallback argument: ExternalAddress null context: self address
+	self ssl
+		setProtocolCallback: H2ServerTLSContext protocolCallback
+		argument: (ExternalAddress fromAddress: self acceptsHTTP11 asBit)
+		context: self address
 ]
 
 { #category : 'constants' }

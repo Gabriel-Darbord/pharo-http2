@@ -5,8 +5,11 @@ With `https`, client and server agree on HTTP/2 while TLS begins (ALPN,
 is accepted, with the ciphers that HTTP/2 allows.
 
 The library calls OpenSSL itself, because the TLS classes of Pharo do not offer ALPN. It
-takes OpenSSL 3 or 1.1. On Linux it takes the one of the system first, because the system
-keeps it up to date.
+takes OpenSSL 3 or 1.1:
+
+- On Linux, the one of the system first, because the system keeps it up to date.
+- On Windows, OpenSSL 3 when it is beside the virtual machine or installed in
+  `C:\Program Files`. Else the one that the virtual machine brings.
 
 All files are PEM. They are read when they are first needed, and again when they have
 changed. So you can renew a certificate while the image runs. A change is seen by the
@@ -59,9 +62,32 @@ client tlsSettings certificateAuthoritiesFile: 'authority.pem'
   change what is sent. A server with a certificate of its own does not need it: give
   that certificate to `certificateAuthoritiesFile:`.
 
-The authorities of the system are those of `SSL_CERT_FILE` and `SSL_CERT_DIR`, if set.
-Otherwise they are those of the usual file on macOS and Linux, and of the certificate
-store on Windows. The Windows part has never been run.
+### Whom the system trusts
+
+When you give no file, the system decides:
+
+- **Linux**: OpenSSL checks the certificate, with the file of authorities that the system
+  keeps.
+- **macOS**: macOS itself checks it, as it does for Safari. So the keychain counts: an
+  authority that you or your administrator added is trusted, and one that you distrust is
+  refused. macOS also refuses a certificate that it knows to be revoked.
+- **Windows**: Windows itself checks it, as it does for Edge. So its certificate store counts,
+  with what you or your administrator trust and distrust. Windows also asks whether the
+  certificate was revoked. When it cannot find out, the certificate is accepted.
+- **`SSL_CERT_FILE` and `SSL_CERT_DIR`** come first everywhere. When one of them is set,
+  OpenSSL checks the certificate with the authorities that it names.
+
+The rules for the name of the server are the same on all systems. Only the alternative names
+of the certificate count, and a star stands for one whole part of a name.
+
+macOS and Windows can use the network before they answer, for example to fetch a certificate that
+the server did not send. The image goes on meanwhile. The time counts for the time limit of the
+connection.
+
+They check before any data goes to the server. A server that is refused sees a connection
+that ends, and does not hear why. With TLS 1.3 it has not seen the certificate of your client
+either. With TLS 1.2 it has, if you gave one. With a file of authorities, OpenSSL checks earlier
+in the handshake, and tells the server why.
 
 ## The server
 
@@ -79,6 +105,9 @@ server tlsSettings: (H2ServerTLSSettings new
 ```
 
 A wrong file is an error of `start`.
+
+Clients that only know HTTP/1.1 are served too, see
+[the server](server.md#http2-and-http11-on-one-port).
 
 ### Renewing the certificate
 

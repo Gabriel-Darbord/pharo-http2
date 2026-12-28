@@ -223,15 +223,6 @@ H2SecureServerTest >> testClientThatLeavesDuringTheHandshake [
 	self assertServes
 ]
 
-{ #category : 'tests - refused' }
-H2SecureServerTest >> testClientWithoutProtocol [
-
-	self startServer.
-	self should: [ self readAllFrom: (self connectWith: [ :context | context offeredProtocols: #(  ) ]) ] raise: H2Error.
-	self assertHandshakeErrorIncludes: 'does not ask for HTTP/2'.
-	self assertServes
-]
-
 { #category : 'tests - certificate' }
 H2SecureServerTest >> testDamagedCertificateFromMemory [
 	"The key that follows a certificate without an end is not kept with it."
@@ -258,6 +249,21 @@ H2SecureServerTest >> testErrorInTheBlockForHandshakes [
 	self waitUntil: [ handshakeErrors size = 2 ].
 	self waitUntil: [ server connections isEmpty ].
 	self assertServes
+]
+
+{ #category : 'tests' }
+H2SecureServerTest >> testHTTP11 [
+	"A client that asks for it, and one that does not say what it speaks, as an old one does not."
+
+	server onRequest: [ :request |
+		ZnResponse ok: (ZnEntity text: H2CurrentStream value request scheme , request uri pathPrintString) ].
+	self startServer.
+	#( #( 'http/1.1' ) #( 'http/1.0' 'http/1.1' ) #(  ) ) do: [ :names |
+			| transport |
+			transport := self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: names ].
+			self assert: transport applicationProtocol equals: (names ifNotEmpty: [ 'http/1.1' ] ifEmpty: [ nil ]).
+			#( '/a' '/b' ) do: [ :path | self assert: (self get: path over: transport) equals: 'https' , path ] ].
+	self assertEmpty: handshakeErrors
 ]
 
 { #category : 'tests - attacks' }
@@ -331,6 +337,20 @@ H2SecureServerTest >> testLogHasNoSecret [
 	self deny: (log includesSubstring: 'abracadabra')
 ]
 
+{ #category : 'tests - certificate' }
+H2SecureServerTest >> testNewVersionWhileTheServerRuns [
+	"OpenSSL knows the callback by its address, and a running server goes on using it. So it has to live on, with the block of the version that is loaded."
+
+	| callback |
+	self startServer.
+	callback := H2ServerTLSContext protocolCallback.
+	callback instVarNamed: #block put: [ :ssl :chosen :chosenSize :offered :offeredSize :argument | 2 ].
+	H2ServerTLSContext initialize.
+	self assert: H2ServerTLSContext protocolCallback identicalTo: callback.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	self assertServes
+]
+
 { #category : 'tests - refused' }
 H2SecureServerTest >> testOldVersion [
 
@@ -344,7 +364,7 @@ H2SecureServerTest >> testOldVersion [
 H2SecureServerTest >> testOtherProtocol [
 
 	self startServer.
-	self should: [ self connectWith: [ :context | context offeredProtocols: #( 'http/1.1' 'h2c' 'h' ) ] ] raise: H2NotSupported.
+	self should: [ self connectWith: [ :context | context offeredProtocols: #( 'http/1.0' 'h2c' 'h' ) ] ] raise: H2NotSupported.
 	self assertHandshakeErrorIncludes: 'ALPN'.
 	self assertServes
 ]
@@ -386,6 +406,24 @@ H2SecureServerTest >> testServesInEachVersion [
 			self assert: transport description equals: each value.
 			self assert: transport session applicationProtocol equals: 'h2' ].
 	self assertEmpty: handshakeErrors
+]
+
+{ #category : 'tests' }
+H2SecureServerTest >> testSettingsOfAnOlderVersion [
+	"A saved image can have settings, and a server with them, from before HTTP/1.1. They have nil for what is new."
+
+	| settings |
+	settings := server tlsSettings.
+	settings instVarNamed: #acceptsHTTP11 put: nil.
+	self deny: settings acceptsHTTP11.
+	self startServer.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	server stop.
+	settings instVarNamed: #acceptsHTTP11 put: nil.
+	server tlsSettings: settings.
+	self startServer.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	self assertServes
 ]
 
 { #category : 'tests - certificate' }
@@ -447,4 +485,16 @@ H2SecureServerTest >> testWrongPassword [
 	self
 		assertStartFailsBecause: 'its password is not a text'
 		with: [ :settings | settings certificateFile: certificate file keyFile: keyFile password: 1234 ]
+]
+
+{ #category : 'tests - refused' }
+H2SecureServerTest >> testWrongPreface [
+	"In the handshake the client has said that it speaks HTTP/2."
+
+	| peer |
+	self startServer.
+	peer := H2RawPeer on: (self connectWith: [ :context |  ]).
+	peer sendBytes: 'GET / HTTP/1.1' asByteArray.
+	self assert: (peer next: H2GoAwayFrame) code equals: H2ErrorCode protocolError.
+	self assert: peer waitForEnd
 ]

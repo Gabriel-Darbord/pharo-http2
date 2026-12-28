@@ -89,6 +89,13 @@ H2TLSSession >> buffer [
 ]
 
 { #category : 'private' }
+H2TLSSession >> checkCertificate [
+	"OpenSSL has checked it during the handshake."
+
+	
+]
+
+{ #category : 'private' }
 H2TLSSession >> checkFailure [
 
 	failure ifNotNil: [ failure signalAgain ]
@@ -178,7 +185,7 @@ H2TLSSession >> failureFor: error [
 	| result |
 	isEstablished ifTrue: [ ^ self failureText: 'TLS failed: ' , (self crypto textOfError: error) ].
 	(self isProtocolRefusal: error) ifTrue: [ ^ self protocolFailure ].
-	result := context isVerifying
+	result := context isVerifyingWithOpenSSL
 		          ifTrue: [ self ssl verifyResultOfConnection: handle address ]
 		          ifFalse: [ 0 ].
 	^ self failureText: (result = 0
@@ -205,9 +212,10 @@ H2TLSSession >> handshake [
 	"Answers whether it is finished. If not, the other side has to answer first."
 
 	isEstablished ifTrue: [ ^ true ].
-	isEstablished := (self attempt: [ :address | self handshakeOn: address ]) > 0.
-	isEstablished ifTrue: [ self checkProtocol ].
-	^ isEstablished
+	(self attempt: [ :address | self handshakeOn: address ]) > 0 ifFalse: [ ^ false ].
+	self checkCertificate.
+	self checkProtocol.
+	^ isEstablished := true
 ]
 
 { #category : 'private' }
@@ -337,6 +345,13 @@ H2TLSSession >> refusalText: verifyResult [
 	"Why the certificate of the other side is refused."
 
 	^ self subclassResponsibility
+]
+
+{ #category : 'handshake' }
+H2TLSSession >> secondsToWait: aNumber [
+	"How long the next step of the handshake may take. OpenSSL never waits."
+
+	
 ]
 
 { #category : 'private' }

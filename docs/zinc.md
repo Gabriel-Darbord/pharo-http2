@@ -1,6 +1,7 @@
 # HTTP/2 or Zinc
 
 Every Pharo image has Zinc, which speaks HTTP/1.1. This page says when that is enough.
+`H2Server` speaks HTTP/1.1 too, so a server does not have to choose for its clients.
 
 ## What the difference is
 
@@ -40,7 +41,7 @@ same run it stayed at 81 MB on both sides, which is the size of the image.
 - the clients of your server are few, or a proxy such as nginx stands in front of it: nginx
   speaks HTTP/2 to the browsers and HTTP/1.1 to your image,
 - you need redirects, cookies or a proxy in the client: `ZnClient` has them,
-- some clients of your server only speak HTTP/1.1.
+- your server changes to another protocol, such as WebSocket.
 
 ## Use HTTP/2 when
 
@@ -54,5 +55,5 @@ same run it stayed at 81 MB on both sides, which is the size of the image.
 ## Both
 
 `H2Client` can use Zinc for a server that only knows HTTP/1.1, when you ask for it, see
-[TLS](tls.md). A handler written for `ZnServer` runs on `H2Server` without change, so an image
-can have both servers, on two ports, with the same handler.
+[TLS](tls.md). A handler written for `ZnServer` runs on `H2Server` without change, and answers
+clients of [both protocols](server.md#http2-and-http11-on-one-port) on one port.

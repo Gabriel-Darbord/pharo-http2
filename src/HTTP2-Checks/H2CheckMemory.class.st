@@ -20,8 +20,9 @@ H2CheckMemory class >> processCount [
 
 { #category : 'measuring' }
 H2CheckMemory class >> used [
-	"The bytes of the objects that are still needed."
+	"The bytes of the objects that are still needed. No other process may run in between, for what it throws away would count too."
 
-	Smalltalk garbageCollect.
-	^ Smalltalk vm memorySize - Smalltalk vm freeSize
+	^ [
+		  Smalltalk garbageCollect.
+		  Smalltalk vm memorySize - Smalltalk vm freeSize ] valueUnpreemptively
 ]

@@ -59,13 +59,16 @@ H2SocketTransportTest >> testLastBytesArrive [
 
 { #category : 'tests' }
 H2SocketTransportTest >> testNobodyListens [
+	"The system knows it soon, on Windows after two seconds. Nobody has to wait until the time is over."
 
-	| listener port |
+	| listener port start |
 	listener := Socket newTCP.
 	listener listenOn: 0 backlogSize: 1 interface: NetNameResolver loopBackAddress.
 	port := listener localPort.
 	listener destroy.
-	self should: [ H2SocketTransport connectTo: 'localhost' port: port within: 5 ] raise: H2TransportError
+	start := Time millisecondClockValue.
+	self should: [ H2SocketTransport connectTo: 'localhost' port: port within: 30 ] raise: H2TransportError.
+	self assert: (Time millisecondsSince: start) < 10000
 ]
 
 { #category : 'tests' }

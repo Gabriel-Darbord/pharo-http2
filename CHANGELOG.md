@@ -8,8 +8,14 @@
   with are sent again.
 - A server, `H2Server`: handlers of `ZnServer` run on it without change, each
   request in a process of its own. Stopping lets the running requests finish.
+- The server speaks HTTP/1.1 on the same port, with clients that do not know HTTP/2. The same
+  handlers answer them, and the same limits hold.
 - TLS with OpenSSL, for both. HTTP/2 is chosen during the handshake (ALPN). The
   client can use HTTP/1.1 when the server knows nothing else.
+- On macOS and Windows, the system checks the certificate of a server. So the client trusts
+  and distrusts what the keychain or the certificate store does. `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` still come first.
+- On Windows, an installed OpenSSL 3 is found.
 - HTTP/2 without TLS, when the client knows that the server speaks it.
 - A server can ask clients for a certificate, and require it. A handler reads it with
   `clientCertificate`.
@@ -17,6 +23,8 @@
   the new one cannot be used. `reloadCertificate` takes it at once.
 - Certificates and keys can come from memory, with `certificatePem:keyPem:`. A key from
   memory, and a password in an `H2TLSSecret`, are never in a saved image.
+- An image that is saved in the middle of a call of OpenSSL starts again. That call ends with
+  an `H2TLSError`.
 - `securityLevel:` of the TLS settings of a server says how strong keys and signatures
   must be.
 - The other side of a TLS connection cannot send changes of keys without an end.
@@ -38,4 +46,4 @@
   are known.
 - An inspector pane for a connection, its streams and its last frames, and a log of
   frames.
-- It runs on Pharo 12 and later.
+- It runs on Pharo 12 and later, on Linux, macOS and Windows.

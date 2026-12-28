@@ -9,7 +9,8 @@ Class {
 	#instVars : [
 		'handler',
 		'ended',
-		'largeHeadersAnswer'
+		'largeHeadersAnswer',
+		'successor'
 	],
 	#category : 'HTTP2-Tests-Peers',
 	#package : 'HTTP2-Tests',
@@ -22,6 +23,12 @@ H2ScriptedServer class >> handler: aBlock [
 	^ self new
 		  handler: aBlock;
 		  yourself
+]
+
+{ #category : 'connections' }
+H2ScriptedServer >> connection: aConnection becomes: anotherConnection [
+
+	successor := anotherConnection
 ]
 
 { #category : 'connections' }
@@ -80,6 +87,13 @@ H2ScriptedServer >> largeHeadersAnswer: headers [
 H2ScriptedServer >> makeRoomFor: aStream [
 
 	^ true
+]
+
+{ #category : 'accessing' }
+H2ScriptedServer >> successor [
+	"The connection for HTTP/1.1, or nil."
+
+	^ successor
 ]
 
 { #category : 'connections' }

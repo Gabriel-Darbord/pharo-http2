@@ -41,6 +41,28 @@ side may send more. So neither side can fill the memory of the other. The window
 whole connection opens again at once, and not when bodies are read. Otherwise one stream
 that nobody reads would stop the others.
 
+## HTTP/1.1 on the server
+
+When a connection begins, the server hears what the client speaks: from the handshake of TLS,
+or from the first bytes. For HTTP/1.1, the `H2ServerConnection` gives its transport to an
+`H1ServerConnection`, which is a kind of it. `H2Server` asks for this with `acceptHTTP11`, on its
+TLS settings and on each connection. A server of your own that uses these classes without it
+speaks HTTP/2 only, and refuses every other client.
+
+An `H1RequestReader` reads a request and answers the frames that the same request is in HTTP/2.
+An `H1AnswerWriter` writes the answer as HTTP/1.1. All between them is the same code for both
+protocols: the streams, the bodies, the time limits, the memory that they may take, and the call
+of the handler. So a limit cannot be forgotten for one of them. The server of Zinc takes a part
+in this only where it did before, between the request and the handler. Its own reading of
+a request from a socket has none of these limits.
+
+There is one stream at a time, and no window to tell to the client. The connection stops reading
+when the window would be empty, and the network then holds the client.
+
+A request that two programs can read in two ways is a danger behind a proxy: a stranger could
+hide a second request in it. So the reader refuses what is not clear, such as two lengths, a
+length together with chunks, or a line that does not end with CR LF.
+
 ## TLS
 
 OpenSSL never sees the socket. It reads from memory and writes to memory, and Pharo moves
@@ -56,6 +78,10 @@ connections, because reading the authorities of the system takes longer than a s
 On a server, `H2ServerCertificates` hold the context, look at the files every second, and read
 them when they have changed and then stayed the same between two looks. So they do not read a
 file that is only half written. They also make a new context once a day.
+
+On macOS and Windows the system judges the certificate of a server, when the handshake is
+finished. `H2MacTrust` and `H2WindowsTrust` ask it. It can wait for the network, so the question
+runs in a thread of its own, and the image goes on.
 
 ## With Zinc
 

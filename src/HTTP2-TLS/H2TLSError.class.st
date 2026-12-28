@@ -12,3 +12,12 @@ Class {
 	#package : 'HTTP2-TLS',
 	#tag : 'TLS'
 }
+
+{ #category : 'instance creation' }
+H2TLSError class >> imageRestarted [
+	"For a process that was in the middle of a call when the image was saved. The memory that it had there is gone."
+
+	^ self new
+		  messageText: 'The image was saved and started again meanwhile';
+		  yourself
+]
