@@ -6,19 +6,27 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        check: [ tests, sites, h2spec, peers, hpack, random, hostile ]
+        os: [ windows-latest ]
+        pharo: [ 140 ]
+        check: [ tests trust, sites, h2spec peers, random hpack, hostile, timing memory ]
+        include:
+          - { os: windows-latest, pharo: 120, check: tests }
+          - { os: windows-latest, pharo: 130, check: tests }
+          - { os: macos-latest, pharo: 140, check: tests trust }
+          - { os: macos-latest, pharo: 140, check: sites }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.12.21
           enable-cache: false
-      - run: ls /c/msys64/*/bin/curl* ; for c in /c/msys64/usr/bin/curl.exe /c/msys64/ucrt64/bin/curl.exe /mingw64/bin/curl.exe /usr/bin/curl; do echo $c; $c --version; done || true
-        shell: bash
       - run: checks/run.sh ${{ matrix.check }}
         shell: bash
-        timeout-minutes: 30
+        env:
+          PHARO: ${{ matrix.pharo }}
+          CURL: ${{ contains(matrix.check, 'peers') && '/c/msys64/usr/bin/curl.exe' || 'curl' }}
+        timeout-minutes: 45

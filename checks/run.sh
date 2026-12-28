@@ -6,8 +6,9 @@
 #
 # The checks: hpack h2spec peers nginx random hostile timing memory
 #
-# Two more run only when they are named: tests, which are those of the image, and sites,
-# which needs the Internet
+# Three more run only when they are named: tests, which are those of the image, sites,
+# which needs the Internet, and trust, which changes whom this computer trusts. It runs
+# only in CI, on macOS and Windows.
 #
 # It downloads the newest image and VM of that Pharo. To use others:
 #
@@ -83,7 +84,7 @@ trap 'exit 143' TERM
 # What the servers of the check have said. In CI nobody can look into the directory.
 show_logs() {
 	local log
-	for log in pharo python hostile; do
+	for log in pharo python hostile system; do
 		[ -s "$work/$log.log" ] || continue
 		echo "--- $log.log"
 		tail -40 "$work/$log.log"
@@ -235,9 +236,11 @@ client() {
 	within "$1" "$vm" --headless "$(image_for client)" eval "($2) asString trimBoth" | sed "s/^'//; s/'\$//"
 }
 
+# With the certificate of this directory.
 serve_pharo() {
+	local directory=${1:-$work/certificate}
 	serve pharo "$vm" --headless "$(image_for server)" eval \
-		"H2CheckServer runWithCertificate: '$work/certificate/server.pem' key: '$work/certificate/server.key'"
+		"H2CheckServer runWithCertificate: '$directory/server.pem' key: '$directory/server.key'"
 }
 
 prepare_certificate() {
@@ -260,6 +263,76 @@ python() {
 
 check_tests() {
 	within 900 "$vm" --headless "$(image_for client)" test --no-xterm --fail-on-failure HTTP2-HPACK-Tests HTTP2-Tests
+}
+
+# An authority that the system learns to trust, then distrusts, then forgets.
+check_trust() {
+	local authority=$work/trust/authority.pem
+	[ -n "${CI:-}" ] || { echo "trust changes whom this computer trusts, so it runs only in CI" >&2; return 1; }
+	prepare_authority "$work/trust"
+	serve_pharo "$work/trust"
+	client_says refused "an unknown authority"
+	system_trusts "$authority"
+	client_says accepted "an authority that was added to the system"
+	system_distrusts "$authority"
+	client_says refused "an authority that the system distrusts"
+	system_forgets "$authority"
+	client_says refused "an authority that was removed from the system"
+	serves_still
+}
+
+# The authority, and a certificate of it for a server. Its name is of this run only.
+prepare_authority() {
+	mkdir "$1"
+	authority_name="HTTP2 check $(basename "$work")"
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$authority_name" \
+		-addext 'keyUsage=critical,keyCertSign,cRLSign' \
+		-keyout "$1/authority.key" -out "$1/authority.pem" 2>"$work/openssl.log"
+	openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout "$1/server.key" -out "$1/server.csr" 2>>"$work/openssl.log"
+	printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' >"$1/extensions"
+	openssl x509 -req -in "$1/server.csr" -CA "$1/authority.pem" -CAkey "$1/authority.key" -CAcreateserial \
+		-days 2 -extfile "$1/extensions" -out "$1/server.pem" 2>>"$work/openssl.log"
+}
+
+# The system may need a moment before all its parts know about a change.
+client_says() {
+	local expected=$1 answer=
+	for _ in 1 2 3 4 5; do
+		answer=$(client 60 "[ (H2Client to: 'https://localhost:$tls') get: '/'. 'accepted' ]
+			on: H2TLSError do: [ :error | 'refused: ' , error messageText ]")
+		[ "${answer%%:*}" != "$expected" ] || { echo "$2: $answer"; return 0; }
+		sleep 2
+	done
+	echo "$2 should be $expected, but: $answer" >&2
+	return 1
+}
+
+system_trusts() {
+	case $system in
+		darwin)
+			sudo security authorizationdb write com.apple.trust-settings.admin allow
+			sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1" ;;
+		windows) certutil.exe -f -addstore Root "$1" ;;
+		*) echo "On Linux OpenSSL reads the authorities, and no system judges" >&2; return 1 ;;
+	esac >>"$work/system.log"
+}
+
+system_distrusts() {
+	case $system in
+		darwin) sudo security add-trusted-cert -d -r deny -k /Library/Keychains/System.keychain "$1" ;;
+		windows) certutil.exe -f -addstore Disallowed "$1" ;;
+	esac >>"$work/system.log"
+}
+
+system_forgets() {
+	case $system in
+		darwin)
+			sudo security remove-trusted-cert -d "$1"
+			sudo security delete-certificate -c "$authority_name" /Library/Keychains/System.keychain ;;
+		windows)
+			certutil.exe -delstore Disallowed "$authority_name"
+			certutil.exe -delstore Root "$authority_name" ;;
+	esac >>"$work/system.log"
 }
 
 check_hpack() {
