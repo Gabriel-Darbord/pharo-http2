@@ -1,6 +1,6 @@
 # The server
 
-`H2Server` is a Zinc server that speaks HTTP/2. The delegates, the authenticators, the
+`H2Server` is a Zinc server that speaks HTTP/2 and HTTP/1.1. The delegates, the authenticators, the
 sessions, the options and the log events of Zinc work with it.
 
 ```smalltalk
@@ -15,13 +15,44 @@ A delegate that was written for `ZnServer` runs without change:
 server delegate: ZnDefaultServerDelegate new
 ```
 
-A client can try it with `curl --http2-prior-knowledge http://localhost:8080/`. Browsers
-speak HTTP/2 only over TLS, and need a server with a certificate, see [TLS](tls.md).
+A browser can open `http://localhost:8080/`, and speaks HTTP/1.1 then. Browsers speak HTTP/2
+only over TLS, and need a server with a certificate, see [TLS](tls.md). Without TLS, try
+HTTP/2 with `curl --http2-prior-knowledge http://localhost:8080/`.
+
+## HTTP/2 and HTTP/1.1 on one port
+
+The client decides what is spoken:
+
+- With TLS, the client says in the handshake what it knows (ALPN). The server takes HTTP/2
+  when it can. A client that says nothing gets HTTP/1.1. One that offers only other protocols
+  is refused.
+- Without TLS, a client that knows that the server has HTTP/2 begins with it. Every other one
+  gets HTTP/1.1. The server ignores a request to change to HTTP/2 (`Upgrade: h2c`), and answers
+  it in HTTP/1.1.
+
+The same handlers answer both, and the same [limits](limits.md) hold. All that this page says
+is true for both, with these differences for HTTP/1.1:
+
+- One connection has one request at a time. The next one waits for the answer.
+- Trailers of an answer leave only when its body goes out in chunks. So an answer with trailers
+  has no `content-length`. A client of HTTP/1.0 gets no trailers.
+- There is no error for one request alone. When nothing of the answer has left, the client gets
+  a status such as 503. After that, only the end of the connection can say that the answer is
+  not complete.
+- The server refuses a request that breaks a rule, without asking a handler: with 400, with 431
+  when its headers are too large, with 501 when it has a form that is not known, and with 505 for
+  another version. Then the connection ends. A client whose first line does not name HTTP gets
+  no answer.
+- When a client closes its side of the connection, it has gone, and its request is cancelled.
+- After an answer to HTTP/1.0 the connection ends.
+
+`H2CurrentStream value` is there for both. A handler cannot see which one the client speaks, and
+does not need to.
 
 ## Handlers
 
-Each request runs in a process of its own. So a slow handler does not hold the others,
-not even those of the same connection. A handler that uses an object together with
+Each request runs in a process of its own. So a slow handler does not hold the others. With
+HTTP/2 it does not even hold those of the same connection. A handler that uses an object together with
 others has to protect it, as with `ZnMultiThreadedServer`.
 
 When a client cancels a request, its handler runs until it reads or writes the next
@@ -114,7 +145,7 @@ exchange trailers
 
 ## Streams without Zinc
 
-Another protocol on top of HTTP/2 needs no `ZnRequest` and no `ZnResponse`. A block can get
+Another protocol on top of HTTP needs no `ZnRequest` and no `ZnResponse`. A block can get
 the `H2ServerStream` of each request, and do all with it:
 
 ```smalltalk
@@ -135,7 +166,7 @@ client := H2Client to: 'http://localhost:8080'.
   `sendHeaders:endStream: true`.
 - `sendTogether:` gathers what its block sends. A small answer is then one write to the
   network and not three.
-- `resetWith:` ends the stream with an error code.
+- `resetWith:` ends the stream with an error code. HTTP/1.1 ends the connection instead.
 - When the block ends without a whole answer, the stream is reset.
 - The delegate, the authenticator and the log of requests of Zinc take no part.
 
@@ -143,8 +174,9 @@ client := H2Client to: 'http://localhost:8080'.
 
 ## Headers that are too large
 
-A request with headers larger than `maximumHeaderListSize` is reset. The server can also
-answer it, without a handler. It ignores the body and the trailers of such a request:
+A request with headers larger than `maximumHeaderListSize` is reset, and gets 431 over
+HTTP/1.1. The server can also answer it, without a handler. It ignores the body and the
+trailers of such a request:
 
 ```smalltalk
 server largeHeadersAnswer: { HPACKHeader name: ':status' value: '431' }
@@ -169,12 +201,11 @@ See [Limits](limits.md). Set them before `start`.
 
 ## What is different from ZnServer
 
-- A client that speaks HTTP/1.1 is refused.
 - The option `reader:` has no effect. Use `streamsBodies:`.
 - A request says `HTTP/1.1` as its version, for Zinc has no name for HTTP/2.
 - The headers of HTTP/1.1 that concern a connection, such as `Connection` and
-  `Transfer-Encoding`, are left out of the answers.
-- A handler cannot answer a status below 200. The server sends 100 by itself when the
+  `Transfer-Encoding`, are left out of the requests and the answers. The server writes its own.
+- A handler cannot answer a status below 200, so it cannot change to WebSocket. The server sends 100 by itself when the
   client waits for it and somebody reads the body.
 - When a request has the same header twice with equal values, Zinc keeps one of them.
 - `maximumEntitySize:` counts for the body of one request. `H2ServerLimits` adds limits

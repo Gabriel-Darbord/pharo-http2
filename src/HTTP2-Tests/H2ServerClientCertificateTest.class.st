@@ -210,6 +210,21 @@ H2ServerClientCertificateTest >> testOtherAuthority [
 ]
 
 { #category : 'tests' }
+H2ServerClientCertificateTest >> testOverHTTP11 [
+	"The handler reads the same, whatever the client speaks."
+
+	| client transport |
+	self require.
+	self should: [ self getOverHTTP11With: self clientSettings ] raise: H2Error.
+	self assertEmpty: callers.
+	client := self clientNamed: 'billing' extensions: #(  ).
+	self getOverHTTP11With: (self clientSettings
+			 certificateFile: client file keyFile: client keyFile;
+			 yourself).
+	self assert: callers last subject equals: 'CN=billing'
+]
+
+{ #category : 'tests' }
 H2ServerClientCertificateTest >> testRequired [
 
 	self require.

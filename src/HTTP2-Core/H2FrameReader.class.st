@@ -206,3 +206,10 @@ H2FrameReader >> uint16At: anInteger [
 
 	^ ((bytes at: anInteger) bitShift: 8) + (bytes at: anInteger + 1)
 ]
+
+{ #category : 'private' }
+H2FrameReader >> unreadBytes [
+	"What has come and that I have not used."
+
+	^ bytes copyFrom: start to: stop
+]

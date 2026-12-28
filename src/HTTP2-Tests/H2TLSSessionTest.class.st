@@ -48,6 +48,7 @@ H2TLSSessionTest >> testChoosesHTTP2AmongOthers [
 	{
 		(offer -> 10).
 		(#[ 2 104 50 ] , offer -> 1).
+		(#[ 2 104 51 ] , (offer first: 9) -> 4).
 		(#[ 3 104 50 99 ] -> 0).
 		(#[ 4 2 104 50 9 ] -> 0).
 		(#[ 200 104 50 ] -> 0).

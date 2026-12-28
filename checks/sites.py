@@ -11,8 +11,8 @@ one in each line. After a name can stand why the two do not agree about it:
     cbc.badssl.com macOS Windows: the cipher is too weak for HTTP/2
 
 A server that drops the connection is asked again a few times, and so is one about which
-the two do not agree for no known reason. The check fails when they do not agree without a reason. It also names a reason
-that is not needed any more, which is no failure: servers change.
+the two do not agree for no known reason. The check fails when they do not agree without a
+reason. It also names a reason that is not needed any more, which is no failure: servers change.
 """
 
 import concurrent.futures
@@ -26,8 +26,11 @@ import time
 SYSTEM = {"Darwin": "macOS"}.get(platform.system(), platform.system())
 # How many servers are asked at once, in each round. badssl.com is one computer, which
 # drops connections when there are many.
-ROUNDS = [8, 4]
+ROUNDS = [8, 4, 2]
 TRIES = 5
+# What curl says of a wrong certificate when it does not end with 60. On Windows it can end
+# with 35 then, as it does when the connection breaks.
+REFUSALS = ["CRYPT_E_REVOKED", "SEC_E_CERT_EXPIRED", "SEC_E_UNTRUSTED_ROOT", "SEC_E_WRONG_PRINCIPAL", "SEC_E_CERT_UNKNOWN"]
 
 
 def read_sites():
@@ -70,7 +73,7 @@ def ask_curl_once(curl, site):
     )
     code, connected = done.stdout.decode("latin-1").rsplit("\n", 1)[-1].split()
     said = " ".join(done.stderr.decode(errors="replace").split())[:160]
-    if code == "60" or "CRYPT_E_REVOKED" in said:
+    if code == "60" or any(each in said for each in REFUSALS):
         return "refused", said
     return ("accepted" if float(connected.replace(",", ".")) > 0 else "unknown"), said
 

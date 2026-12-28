@@ -43,17 +43,50 @@ H2SecureServerTestCase >> assertServes [
 ]
 
 { #category : 'helpers' }
-H2SecureServerTestCase >> connectWith: aBlock [
-	"Answers the transport of a client whose H2TestClientTLSContext the block has changed."
+H2SecureServerTestCase >> connectSpeaking: aProtocolName with: aBlock [
 
 	| transport |
 	transport := H2TLSTransport
 		             on: self newPeer
 		             session:
-		             ((H2TestClientTLSContext settings: self clientSettings with: aBlock) newSessionFor: 'localhost' speaking: 'h2').
+		             ((H2TestClientTLSContext settings: self clientSettings with: aBlock)
+			              newSessionFor: 'localhost'
+			              speaking: aProtocolName).
 	transports add: transport.
 	transport handshakeWithin: 5.
 	^ transport
+]
+
+{ #category : 'helpers' }
+H2SecureServerTestCase >> connectWith: aBlock [
+	"Answers the transport of a client whose H2TestClientTLSContext the block has changed."
+
+	^ self connectSpeaking: 'h2' with: aBlock
+]
+
+{ #category : 'helpers' }
+H2SecureServerTestCase >> get: aPath over: aTransport [
+	"Speaks HTTP/1.1. Answers the contents."
+
+	| channel out |
+	channel := H2TransportChannel on: aTransport timeout: 5 deadline: nil.
+	out := H2BodyWriteStream on: channel.
+	(ZnRequest get: 'https://localhost' , aPath) writeOn: out.
+	out flush.
+	^ (ZnResponse readFrom: (H2BodyReadStream on: channel)) contents
+]
+
+{ #category : 'helpers' }
+H2SecureServerTestCase >> getOverHTTP11With: anH2ClientTLSSettings [
+	"On a connection of its own."
+
+	| transport |
+	transport := H2TLSTransport
+		             on: self newPeer
+		             session: (anH2ClientTLSSettings context newSessionFor: 'localhost' speaking: 'http/1.1').
+	transports add: transport.
+	transport handshakeWithin: 5.
+	^ self get: '/' over: transport
 ]
 
 { #category : 'helpers' }

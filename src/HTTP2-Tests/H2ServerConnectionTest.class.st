@@ -1530,14 +1530,6 @@ H2ServerConnectionTest >> testWrongBlock [
 	self assertGoAway: H2ErrorCode compressionError
 ]
 
-{ #category : 'tests' }
-H2ServerConnectionTest >> testWrongPreface [
-
-	self startServing: [ :stream | stream cancel ].
-	peer sendBytes: 'GET / HTTP/1.1' asByteArray.
-	self assertGoAway: H2ErrorCode protocolError
-]
-
 { #category : 'helpers' }
 H2ServerConnectionTest >> waitFor: aSemaphore [
 

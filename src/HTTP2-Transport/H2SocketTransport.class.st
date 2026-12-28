@@ -78,6 +78,16 @@ H2SocketTransport >> close [
 ]
 
 { #category : 'closing' }
+H2SocketTransport >> closeAtOnce [
+	"I read what is here already, for the reason that #closeWithin: gives, but not for ever."
+
+	| rest |
+	rest := ByteArray new: 4096.
+	16 timesRepeat: [ (self receiveInto: rest startingAt: 1) = 0 ifTrue: [ ^ self destroy ] ].
+	self destroy
+]
+
+{ #category : 'closing' }
 H2SocketTransport >> closeSoon [
 
 	self closeWithin: self class shortLingerMilliseconds

@@ -3,7 +3,7 @@ I am what the connections of a server share: its certificate and its key, and th
 
 	session := aServerTLSSettings context newSession
 
-During the handshake OpenSSL asks which of the protocols of the client to choose (ALPN, RFC 7301). I choose h2, and refuse a client that offers others only.
+During the handshake OpenSSL asks which of the protocols of the client to choose (ALPN, RFC 7301). I choose h2, else http/1.1, and refuse a client that offers others only.
 
 A client can resume a session with a ticket, which saves the server a signature. Only I can read my tickets, so they end with me. When I ask for certificates I give no ticket: each connection shows its certificate, and each is checked.
 "
@@ -27,22 +27,34 @@ H2ServerTLSContext class >> choose: chosen size: chosenSize from: offered size: 
 	position := self positionOfProtocolIn: (offered copyFrom: 1 to: offeredSize).
 	position = 0 ifTrue: [ ^ 2 ].
 	chosen pointerAt: 1 put: offered + position.
-	chosenSize unsignedByteAt: 1 put: 2.
+	chosenSize unsignedByteAt: 1 put: (offered unsignedByteAt: position).
+	^ 0
+]
+
+{ #category : 'choosing the protocol' }
+H2ServerTLSContext class >> positionOf: aName in: aByteArray [
+	"0 when it is not there."
+
+	| entry position |
+	entry := (ByteArray with: aName size) , aName asByteArray.
+	position := 1.
+	[ position <= aByteArray size ] whileTrue: [
+			| next |
+			next := position + (aByteArray at: position) + 1.
+			(aByteArray copyFrom: position to: (next - 1 min: aByteArray size)) = entry ifTrue: [ ^ position ].
+			position := next ].
 	^ 0
 ]
 
 { #category : 'choosing the protocol' }
 H2ServerTLSContext class >> positionOfProtocolIn: aByteArray [
-	"The one of the size before h2. 0 when it is not offered."
+	"The one of the size before h2, or else before http/1.1. 0 when neither is offered."
 
 	| position |
-	position := 1.
-	[ position <= aByteArray size ] whileTrue: [
-			| next |
-			next := position + (aByteArray at: position) + 1.
-			(aByteArray copyFrom: position to: (next - 1 min: aByteArray size)) = #[ 2 104 50 ] ifTrue: [ ^ position ].
-			position := next ].
-	^ 0
+	position := self positionOf: 'h2' in: aByteArray.
+	^ position = 0
+		  ifTrue: [ self positionOf: 'http/1.1' in: aByteArray ]
+		  ifFalse: [ position ]
 ]
 
 { #category : 'choosing the protocol' }

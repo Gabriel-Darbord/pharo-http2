@@ -170,17 +170,6 @@ H2TLSTest >> testServerNeedsItsCertificateToStart [
 ]
 
 { #category : 'tests' }
-H2TLSTest >> testServerRefusesAClientWithoutHTTP2 [
-
-	| transport |
-	transport := H2TLSTransport
-		             on: self newPeer
-		             session: (self clientSettings context newSessionFor: 'localhost' speaking: 'http/1.1').
-	[ self should: [ transport handshakeWithin: 5 ] raise: H2Error ] ensure: [ transport close ].
-	self assert: (client get: '/') isSuccess
-]
-
-{ #category : 'tests' }
 H2TLSTest >> testServerSurvivesGarbage [
 
 	| random |

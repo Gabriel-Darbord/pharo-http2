@@ -55,7 +55,7 @@ H2TestTLSContext >> choose: chosen size: chosenSize from: offered size: offeredS
 	"The first name is h2, or it can only be http/1.1."
 
 	| answer |
-	(H2ServerTLSContext positionOfProtocolIn: (offered copyFrom: 1 to: offeredSize)) = 0 ifFalse: [
+	(H2ServerTLSContext positionOf: 'h2' in: (offered copyFrom: 1 to: offeredSize)) = 0 ifFalse: [
 			answer := answerBlock value.
 			answer = 0 ifFalse: [ ^ answer ] ].
 	chosen pointerAt: 1 put: offered + 1.

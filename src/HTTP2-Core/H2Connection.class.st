@@ -229,6 +229,15 @@ H2Connection >> checkTimes [
 			streams values do: [ :each | each checkTimes ] ]
 ]
 
+{ #category : 'private' }
+H2Connection >> closeTransport [
+	"Two sides that end at the same moment would wait for each other, so the one that knows that the other side leaves does not wait long."
+
+	isPeerLeaving
+		ifTrue: [ transport closeSoon ]
+		ifFalse: [ transport close ]
+]
+
 { #category : 'frames' }
 H2Connection >> countNuisance [
 
@@ -368,13 +377,10 @@ H2Connection >> fillBufferOrEnd [
 
 { #category : 'running' }
 H2Connection >> finish [
-	"The last frames get a short time to go out. Two sides that end at the same moment would wait for each other, so the one that knows that the other side leaves does not wait long."
+	"The last frames get a short time to go out."
 
 	writerDone waitTimeoutMilliseconds: 2000.
-	[
-		isPeerLeaving
-			ifTrue: [ transport closeSoon ]
-			ifFalse: [ transport close ] ] ensure: [
+	[ self closeTransport ] ensure: [
 			lock critical: [
 					isEnding ifFalse: [ self endStreamsBecause: (H2StreamEnded code: H2ErrorCode cancel text: 'The connection was closed') ].
 					isEnding := isOver := true.
@@ -473,7 +479,7 @@ H2Connection >> initializeTransport: aTransport limits: aLimits [
 	bodies := H2Progress new
 		          least: limits stallBytes;
 		          yourself.
-	reader := H2FrameReader connection: self transport: aTransport limits: aLimits.
+	reader := self newReader.
 	decoder := HPACKDecoder new
 		           maximumListSize: aLimits maximumHeaderListSize;
 		           yourself.
@@ -588,6 +594,12 @@ H2Connection >> newProcess: aBlock at: aPriority named: aString [
 		  yourself
 ]
 
+{ #category : 'initialization' }
+H2Connection >> newReader [
+
+	^ H2FrameReader connection: self transport: transport limits: limits
+]
+
 { #category : 'streams' }
 H2Connection >> newStreamFor: streamId [
 	"The other side opens a stream. Signals an error when it cannot."
@@ -613,6 +625,13 @@ H2Connection >> noteRefusedType: typeCode flags: flags streamId: streamId size: 
 					 size: size) ]
 ]
 
+{ #category : 'private' }
+H2Connection >> noteSent: aFrame [
+
+	self note: (H2FrameRecord sent: aFrame).
+	log ifNotNil: [ unlogged addLast: aFrame ]
+]
+
 { #category : 'streams' }
 H2Connection >> open: aStream as: anInteger [
 	"The lock is held."
@@ -620,6 +639,13 @@ H2Connection >> open: aStream as: anInteger [
 	self allowWindowUpdates.
 	aStream openAs: anInteger.
 	streams at: anInteger put: aStream
+]
+
+{ #category : 'running' }
+H2Connection >> openTransport [
+	"Returns when both sides know what they speak."
+
+	[ transport prepare ] whileFalse: [ self waitForInput ]
 ]
 
 { #category : 'running' }
@@ -636,7 +662,7 @@ H2Connection >> ownSettings [
 H2Connection >> prepareTransport [
 	"When this fails, the process that writes learns it from the transport."
 
-	[ [ transport prepare ] whileFalse: [ self waitForInput ] ] ensure: [ writerProcess resume ]
+	[ self openTransport ] ensure: [ self startWriter ]
 ]
 
 { #category : 'printing' }
@@ -881,6 +907,12 @@ H2Connection >> startAt: aPriority [
 	readerProcess := self fork: [ self run ] at: aPriority named: 'reader'
 ]
 
+{ #category : 'running' }
+H2Connection >> startWriter [
+
+	writerProcess resume
+]
+
 { #category : 'accessing' }
 H2Connection >> stateName [
 
@@ -1069,8 +1101,7 @@ H2Connection >> writeData: aByteArray of: aStream endStream: aBoolean [
 H2Connection >> writeFrame: aFrame [
 
 	aFrame writeOn: buffer.
-	self note: (H2FrameRecord sent: aFrame).
-	log ifNotNil: [ unlogged addLast: aFrame ]
+	self noteSent: aFrame
 ]
 
 { #category : 'writing' }

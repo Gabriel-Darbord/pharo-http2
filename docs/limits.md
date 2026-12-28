@@ -81,6 +81,23 @@ bytes find no room ends.
 The limits of Zinc work too: `maximumEntitySize:` for the body of one request, and
 `maximumNumberOfDictionaryEntries:` for the number of headers.
 
+## With HTTP/1.1
+
+The same limits hold for a client of the server that speaks HTTP/1.1. Some of them look
+different there:
+
+- A connection has one request at a time, so `maximumStreams` is never reached.
+  `maximumConnections` counts the connections of both protocols together.
+- Where HTTP/2 refuses a stream, the client gets 503, and the connection ends.
+- `maximumHeaderListSize` counts the first line, the headers and the trailers, in the same way as
+  for HTTP/2. A client that sends more gets 431, or the answer of `largeHeadersAnswer:`.
+- `streamWindow` says how much of a body waits for its handler. The server reads no more then.
+- `handshakeSeconds` is the time until the first request is asked for, `transferSeconds` the time
+  for the rest of its headers, and `idleSeconds` the time between two requests.
+- There is no PING, so `keepAliveSeconds` has no meaning.
+- A body can come in chunks of one byte, as it can come in DATA frames of one byte. No limit
+  ends such a body: it takes no memory, and the other clients do not wait for it.
+
 ## Known attacks
 
 | Attack | What stops it |
@@ -94,6 +111,7 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 | Floods of PING, SETTINGS, RST_STREAM, PRIORITY and empty DATA ([CVE-2019-9512](https://nvd.nist.gov/vuln/detail/CVE-2019-9512), [9513](https://nvd.nist.gov/vuln/detail/CVE-2019-9513), [9515](https://nvd.nist.gov/vuln/detail/CVE-2019-9515), [9518](https://nvd.nist.gov/vuln/detail/CVE-2019-9518)) | `nuisances`. One PING for each DATA frame that was sent is free, for some clients measure the network so |
 | SETTINGS frames full of entries ([CVE-2020-11080](https://nvd.nist.gov/vuln/detail/CVE-2020-11080)) | `maximumSettings`, and `nuisances` for those that move the windows of all streams |
 | Changes of the keys of TLS without an end | the records without data are counted. A connection with too many of them ends |
+| Requests that a proxy and this server would read in two ways ("request smuggling") | the server refuses what is not clear, and closes the connection |
 | Answers that nobody reads ([CVE-2019-9517](https://nvd.nist.gov/vuln/detail/CVE-2019-9517)) | `sendBufferSize`, `stallSeconds` and `stallBytes` |
 | Large bodies that are announced and never come | `maximumConnectionBodyBytes` |
 | Silence, or one byte now and then | the times above, and `stallBytes` |

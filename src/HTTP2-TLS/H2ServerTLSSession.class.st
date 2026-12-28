@@ -19,6 +19,13 @@ Class {
 	#tag : 'TLS'
 }
 
+{ #category : 'private' }
+H2ServerTLSSession >> acceptsProtocol: aStringOrNil [
+	"My context has chosen it. A client that does not ask speaks HTTP/1.1."
+
+	^ true
+]
+
 { #category : 'handshake' }
 H2ServerTLSSession >> handshake [
 	"See the comment of the class for the process. An error there would end it, or an image without a window, so it comes back here as my failure."
@@ -69,7 +76,7 @@ H2ServerTLSSession >> peerCertificate [
 { #category : 'private' }
 H2ServerTLSSession >> protocolFailure [
 
-	^ self failureText: 'The client does not ask for HTTP/2 in the TLS handshake (ALPN)'
+	^ self failureText: 'The client asks for neither HTTP/2 nor HTTP/1.1 in the TLS handshake (ALPN)'
 ]
 
 { #category : 'private' }

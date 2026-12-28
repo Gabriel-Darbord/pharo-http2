@@ -1,5 +1,5 @@
 "
-I am an HTTP/2 server. I am a Zinc server too: the delegates, the authenticators, the sessions, the options and the log events of Zinc work with me, and so does a handler that was written for ZnServer. Only the connections speak another protocol.
+I am a server for HTTP/2, and for HTTP/1.1 on the same port. I am a Zinc server too: the delegates, the authenticators, the sessions, the options and the log events of Zinc work with me, and so does a handler that was written for ZnServer. Only the connections are others.
 
 	server := H2Server on: 8080.
 	server onRequest: [ :request | ZnResponse ok: (ZnEntity text: 'Hello ', request uri lastPathSegment asString) ].
@@ -7,17 +7,17 @@ I am an HTTP/2 server. I am a Zinc server too: the delegates, the authenticators
 	(H2Client to: 'http://localhost:8080') get: '/you'.
 	server stop
 
-Without a certificate I speak HTTP/2 with clients that know it beforehand (h2c). Browsers never do. They need TLS:
+Without a certificate, a client that begins with HTTP/2 gets HTTP/2 (h2c), and every other client gets HTTP/1.1, as a browser does. A browser speaks HTTP/2 only over TLS, where the handshake says what both sides speak:
 
 	H2Server on: 8443 certificate: 'server.pem' key: 'server.key'
 
-Both files are PEM. The first one has the certificate of the server, then those between it and its authority. When the files change, new connections get the new certificate within a few seconds. A client that does not ask for HTTP/2 is refused. The clients can have to show a certificate too, see H2ServerTLSSettings, and a handler reads it with H2CurrentStream value clientCertificate.
+Both files are PEM. The first one has the certificate of the server, then those between it and its authority. When the files change, new connections get the new certificate within a few seconds. A client that asks for neither HTTP/2 nor HTTP/1.1 is refused, and one that does not say what it speaks gets HTTP/1.1. The clients can have to show a certificate too, see H2ServerTLSSettings, and a handler reads it with H2CurrentStream value clientCertificate.
 
-Each request runs in a process of its own, so a slow one does not hold the others, not even those of the same connection.
+Each request runs in a process of its own, so a slow one does not hold the others. With HTTP/2 it does not even hold those of the same connection.
 
 A handler gets the whole body, as with ZnServer. With streamsBodies: true it runs as soon as the headers are here, and the entity is a ZnStreamingEntity. For an answer that is written piece by piece, use an H2WritingEntity. For trailers, see H2CurrentStream.
 
-Another protocol on top of HTTP/2 needs no Zinc. With #onStream: a block gets the H2ServerStream of each request, and does all with it:
+Another protocol on top of HTTP needs no Zinc. With #onStream: a block gets the H2ServerStream of each request, and does all with it:
 
 	server onStream: [ :stream |
 		stream sendHeaders: { HPACKHeader name: ':status' value: '204' } endStream: true ]
@@ -80,6 +80,16 @@ H2Server >> codeFor: anException [
 		  (ZnEntityTooLarge -> 413).
 		  (ZnUnknownHttpMethod -> 501).
 		  (H2NoRoom -> 503) } detect: [ :each | each key handles: anException ] ifFound: [ :each | each value ] ifNone: [ 400 ]
+]
+
+{ #category : 'connections' }
+H2Server >> connection: aConnection becomes: anotherConnection [
+	"The client speaks HTTP/1.1, so another kind of connection goes on with it."
+
+	connectionsLock critical: [
+			connections
+				remove: aConnection ifAbsent: [ ];
+				add: anotherConnection ]
 ]
 
 { #category : 'connections' }
@@ -544,7 +554,7 @@ H2Server >> writerFor: aZnResponse [
 
 	| code response |
 	code := aZnResponse code.
-	code < 200 ifTrue: [ H2MalformedMessage signal: ('A handler cannot answer {1} in HTTP/2' format: { code }) ].
+	code < 200 ifTrue: [ H2MalformedMessage signal: ('A handler cannot answer {1}' format: { code }) ].
 	response := aZnResponse.
 	(#( 204 205 304 ) includes: code) ifTrue: [
 			response := aZnResponse copy

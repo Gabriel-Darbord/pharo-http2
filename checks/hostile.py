@@ -10,8 +10,8 @@
     hostile.py server [SEED]
 
 clients opens COUNT connections to an H2CheckServer. Each sends a correct conversation
-in which some bytes were changed, left out or added. One of ten does that to the bytes
-of TLS, the others below it. Then the server must still answer, and hold no
+in which some bytes were changed, left out or added. One of four speaks HTTP/1.1, the
+others HTTP/2. One of ten does that to the bytes of TLS, the others below it. Then the server must still answer, and hold no
 connection, no stream and no process of those that have gone.
 
 attacks does what is known to have hurt other servers, one attack after the other. Each
@@ -28,6 +28,7 @@ PROCESS_ID is the one of the server, to watch its memory.
 import asyncio
 import errno
 import json
+import platform
 import random
 import ssl
 import struct
@@ -98,6 +99,25 @@ def client_frames(rng):
             )
         )
     return frames
+
+
+def old_requests(rng):
+    """What a correct client could send over HTTP/1.1, in pieces."""
+    pieces = []
+    for _ in range(rng.randrange(1, 5)):
+        body = python_h2.NOISE[: rng.choice([0, 1, 10, 3000])]
+        path = rng.choice(["/", "/echo", "/bytes/1000", "/slow"])
+        head = f"{rng.choice(['GET', 'POST', 'PUT', 'HEAD'])} {path} HTTP/1.{rng.choice([1, 1, 1, 0])}\r\nHost: localhost\r\n"
+        head += "".join(f"X-{name}: {python_h2.NOISE[name : name + 20].hex()}\r\n" for name in range(rng.randrange(8)))
+        head += rng.choice(["", "", "Expect: 100-continue\r\n", "Connection: close\r\n", "Upgrade: h2c\r\n"])
+        if rng.random() < 0.5:
+            pieces += [f"{head}Content-Length: {len(body)}\r\n\r\n".encode(), body]
+        else:
+            pieces.append(f"{head}Transfer-Encoding: chunked\r\n\r\n".encode())
+            if body:
+                pieces.append(b"%x\r\n%b\r\n" % (len(body), body))
+            pieces.append(rng.choice([b"0\r\n\r\n", b"0\r\nX-Sum: 1\r\n\r\n"]))
+    return pieces
 
 
 def server_frames(rng):
@@ -216,7 +236,7 @@ async def talk_tls(port, data, rng):
     """The errors are in the bytes of TLS: in the handshake, or after it."""
     context = ssl.create_default_context()
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
-    context.set_alpn_protocols(["h2"])
+    context.set_alpn_protocols(["h2" if data.startswith(PREFACE) else "http/1.1"])
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing)
     reader, writer = await open_connection(port)
@@ -258,11 +278,12 @@ async def open_all(plain, secure, count, process, seed):
     async def one(own):
         nonlocal ended
         async with slots:
+            start, pieces = (b"", old_requests(own)) if own.random() < 0.25 else (PREFACE, client_frames(own))
             if own.random() < 0.1:
-                _, over = await talk_tls(secure, PREFACE + b"".join(client_frames(own)), own)
+                _, over = await talk_tls(secure, start + b"".join(pieces), own)
             else:
-                received, over = await talk(plain, with_errors(client_frames(own), own, PREFACE), own)
-                over = over or end_code(received) is not None
+                received, over = await talk(plain, with_errors(pieces, own, start), own)
+                over = over or start == PREFACE and end_code(received) is not None
             ended += over
 
     peak = 0
@@ -322,6 +343,9 @@ def check_quiet(before, after):
 
 
 def resident_memory(process):
+    if platform.system() == "Windows":
+        said = subprocess.check_output(["tasklist", "/FI", f"PID eq {process}", "/FO", "CSV", "/NH"], text=True, errors="replace")
+        return int("".join(filter(str.isdigit, said.rsplit('","', 1)[1]))) // 1024
     return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(process)])) // 1024
 
 
@@ -480,10 +504,62 @@ def too_much_data():
         yield frame(DATA, 0, 1, bytes(16384))
 
 
+def old_head(path, method="GET", more=""):
+    return f"{method} {path} HTTP/1.1\r\nHost: localhost\r\n{more}".encode()
+
+
+def old_endless_line():
+    yield b"GET /"
+    while True:
+        yield b"a" * 4000
+
+
+def old_endless_headers():
+    yield old_head("/")
+    while True:
+        yield b"X-More: " + b"y" * 4000 + b"\r\n"
+
+
+def old_empty_lines():
+    """A server has to accept one before a request."""
+    while True:
+        yield b"\r\n"
+
+
+OLD_CHUNKS = "Transfer-Encoding: chunked\r\n\r\n"
+
+
+def old_tiny_chunks():
+    """A body as others, only a costly one: a program that talks through its body sends such chunks."""
+    yield old_head("/echo", "POST", OLD_CHUNKS)
+    while True:
+        yield b"1\r\na\r\n"
+
+
+def old_endless_chunk_line():
+    yield old_head("/echo", "POST", OLD_CHUNKS)
+    yield b"1"
+    while True:
+        yield b";a=b" * 100
+
+
+def old_endless_trailers():
+    yield old_head("/echo", "POST", OLD_CHUNKS) + b"0\r\n"
+    while True:
+        yield b"X-More: y\r\n"
+
+
+def old_unread_answers():
+    """Requests that do not wait for the answer to the one before, and nobody who reads."""
+    for _ in range(100):
+        yield old_head("/bytes/10000000", more="\r\n")
+
+
 ENDING = [
     rapid_reset, made_you_reset, endless_headers, endless_empty_headers, header_bomb, settings_flood, moving_windows,
     large_settings, ping_flood, empty_frames, priority_flood, unknown_flood, window_flood, tiny_windows,
     tiny_connection_window, unfinished_requests, too_much_data,
+    old_endless_line, old_endless_headers, old_empty_lines, old_endless_chunk_line, old_endless_trailers,
 ]  # fmt: skip
 
 
@@ -518,7 +594,9 @@ async def attack(port, frames, reads=True, seconds=30):
 
 
 def end_code(received):
-    """The error of the last GOAWAY."""
+    """The error of the last GOAWAY, or the status of HTTP/1.1."""
+    if received.startswith(b"HTTP/1.1 "):
+        return bytes(received[9 : received.find(b"\r\n")]).decode()
     code, place = None, 0
     while place + 9 <= len(received):
         size = int.from_bytes(received[place : place + 3], "big")
@@ -550,7 +628,9 @@ async def attack_all(port, whole, process):
         if not has_ended:
             failures.append(name)
         check_quiet(before, after)
-    await attack_without_reading(port, process)
+    await attack_with_tiny_chunks(port, process)
+    await attack_without_reading(port, process, unread_answers)
+    await attack_without_reading(port, process, old_unread_answers)
     await attack_with_silence(port, process)
     await attack_with_promises(port, whole)
     if failures:
@@ -568,13 +648,31 @@ async def slowest_answer(port, attacking):
     return slowest
 
 
-async def attack_without_reading(port, process):
+async def attack_with_tiny_chunks(port, process):
+    """The server lets it go on, as with DATA frames of one byte. It must cost no memory, and nobody else may wait."""
     before = await quiet_state(port)
-    attackers = [await attack(port, unread_answers(), reads=False) for _ in range(5)]
+    attacking = asyncio.create_task(attack(port, old_tiny_chunks(), seconds=10))
+    slowest = await slowest_answer(port, attacking)
+    count, _, _, writer = await attacking
+    during = await asyncio.wait_for(state(port), 10)
+    more = (during["memory"] - before["memory"]) / MEGABYTE
+    print(
+        f"old tiny chunks: {count} pieces, others waited {slowest:.2f} s at most, "
+        f"{more:+.1f} MB then; {resident_memory(process)} MB resident",
+        flush=True,
+    )
+    assert slowest < 2 and more < 5, "Tiny chunks cost too much"
+    writer.transport.abort()
+    check_quiet(before, await quiet_state(port, before))
+
+
+async def attack_without_reading(port, process, requests):
+    before = await quiet_state(port)
+    attackers = [await attack(port, requests(), reads=False) for _ in range(5)]
     await asyncio.sleep(2)
     during = await asyncio.wait_for(state(port), 10)
     print(
-        f"unread answers: 5 connections ask for 100 times 10 MB each and read nothing, "
+        f"{requests.__name__.replace('_', ' ')}: 5 connections ask for 100 times 10 MB each and read nothing, "
         f"{(during['memory'] - before['memory']) / MEGABYTE:+.1f} MB then; {resident_memory(process)} MB resident",
         flush=True,
     )
@@ -584,12 +682,13 @@ async def attack_without_reading(port, process):
 
 
 async def attack_with_silence(port, process):
-    """Connections that say nothing, or stop in the middle of the first frame."""
+    """Connections that say nothing, or stop in the middle of the first frame or of the first header."""
     before = await quiet_state(port)
     connections = []
     for index in range(300):
         connections.append(await asyncio.open_connection(HOST, port))
-        connections[-1][1].write((PREFACE + frame(SETTINGS))[: index % 30])
+        begin = old_head("/") if index % 3 == 0 else PREFACE + frame(SETTINGS)
+        connections[-1][1].write(begin[: index % 30])
         await asyncio.sleep(0.001)  # More at once than the system lets wait would be refused there.
     start = time.monotonic()
     during = await state(port)

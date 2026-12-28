@@ -59,10 +59,22 @@ H2TLSTransport class >> on: anH2SocketTransport session: anH2TLSSession [
 	^ self basicNew initializeTransport: anH2SocketTransport session: anH2TLSSession
 ]
 
+{ #category : 'accessing' }
+H2TLSTransport >> applicationProtocol [
+
+	^ session applicationProtocol
+]
+
 { #category : 'closing' }
 H2TLSTransport >> close [
 
 	self endBefore: [ transport close ]
+]
+
+{ #category : 'closing' }
+H2TLSTransport >> closeAtOnce [
+
+	self endBefore: [ transport closeAtOnce ]
 ]
 
 { #category : 'closing' }

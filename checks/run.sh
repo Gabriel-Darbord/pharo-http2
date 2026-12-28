@@ -16,8 +16,8 @@
 # The image is copied and not changed. EXCHANGES, CONNECTIONS and REQUESTS are how
 # many the checks random, hostile and memory make, SEED begins their random numbers.
 #
-# Needs curl with HTTP/2 (or its path in $CURL), git, openssl, unzip and uv (https://docs.astral.sh/uv/), and
-# docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
+# Needs curl with HTTP/2 (or its path in $CURL), git, openssl, unzip and uv
+# (https://docs.astral.sh/uv/), and docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
 # Everything else is in a temporary directory, which is removed at the end with all
 # processes. Every server listens on this machine only.
 #
@@ -259,7 +259,7 @@ python() {
 # --- The checks
 
 check_tests() {
-	within 900 "$vm" --headless "$(image_for client)" test --fail-on-failure HTTP2-HPACK-Tests HTTP2-Tests
+	within 900 "$vm" --headless "$(image_for client)" test --no-xterm --fail-on-failure HTTP2-HPACK-Tests HTTP2-Tests
 }
 
 check_hpack() {
@@ -308,20 +308,26 @@ h2spec_with() {
 
 check_peers() {
 	serve_pharo
-	check_curl "http://localhost:$plain" --http2-prior-knowledge
-	check_curl "https://localhost:$tls" --http2 --cacert "$certificate"
+	check_curl "http://localhost:$plain" 1.1 --http1.1
+	check_curl "http://localhost:$plain" 1.1 --http2 # It asks to change to HTTP/2, which RFC 9113 has dropped.
+	check_curl "http://localhost:$plain" 2 --http2-prior-knowledge
+	check_curl "https://localhost:$tls" 1.1 --http1.1
+	check_curl "https://localhost:$tls" 2 --http2
+	check_curl "https://localhost:$tls" 2 --http2-prior-knowledge
 	within 120 python httpx_client.py "$plain" "$tls" "$certificate"
 	serves_still
 }
 
+# With this option, curl has to speak this version and to get the answers that are right.
 check_curl() {
-	local url=$1 version
-	shift
+	local url=$1 expected=$2 option=$3 version
 	head -c 5000000 /dev/urandom >"$work/sent"
-	version=$("$curl" -fsS --max-time 60 "$@" --data-binary "@$work/sent" -o "$work/received" -w '%{http_version}' "$url/echo")
+	version=$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" --data-binary "@$work/sent" \
+		-o "$work/received" -w '%{http_version}' "$url/echo")
 	cmp "$work/sent" "$work/received"
-	[ "$version" = 2 ] || { echo "curl spoke HTTP/$version" >&2; return 1; }
-	echo "$("$curl" --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p'), ${url%%:*}: 5 MB in both directions"
+	[ "$version" = "$expected" ] || { echo "curl $option spoke HTTP/$version" >&2; return 1; }
+	[ "$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" "$url/")" = Hello ]
+	echo "$("$curl" --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p') $option, ${url%%:*}: HTTP/$version, 5 MB in both directions"
 }
 
 check_nginx() {
@@ -354,8 +360,10 @@ check_random() {
 
 check_hostile() {
 	serve_pharo
-	within 600 python hostile.py attacks "$plain" "$whole" "$server_pid"
-	within 1800 python hostile.py clients "$plain" "$tls" "$connections" "$server_pid" "$seed"
+	local process=$server_pid
+	[ $system != windows ] || process=$(cat "/proc/$server_pid/winpid") # The number that Windows knows.
+	within 600 python hostile.py attacks "$plain" "$whole" "$process"
+	within 1800 python hostile.py clients "$plain" "$tls" "$connections" "$process" "$seed"
 	serves_still
 	serve hostile uv run --quiet --script "$here/hostile.py" server "$seed"
 	client 900 "(H2HostileServers to: 'http://localhost:$plain') run: $((connections / 10))"
