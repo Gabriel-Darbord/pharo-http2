@@ -58,3 +58,10 @@ H2Lock >> isHeldByActiveProcess [
 
 	^ owner == Processor activeProcess
 ]
+
+{ #category : 'stopping' }
+H2Lock >> stopOwnerWith: anException [
+	"The process that is in gets this error where it is now, as soon as it goes on. No other process runs meanwhile. The semaphore stands for one that has not entered yet."
+
+	(owner isNil or: [ owner == released ]) ifFalse: [ owner signalException: anException ]
+]

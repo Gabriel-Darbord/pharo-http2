@@ -23,6 +23,8 @@
   the new one cannot be used. `reloadCertificate` takes it at once.
 - Certificates and keys can come from memory, with `certificatePem:keyPem:`. A key from
   memory, and a password in an `H2TLSSecret`, are never in a saved image.
+- An image that is saved in the middle of a call of OpenSSL starts again. That call ends with
+  an `H2TLSError`.
 - `securityLevel:` of the TLS settings of a server says how strong keys and signatures
   must be.
 - The other side of a TLS connection cannot send changes of keys without an end.

@@ -85,6 +85,32 @@ H2OpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
 ]
 
 { #category : 'tests' }
+H2OpenSSLLibraryTest >> testStopsItsUserWhenTheImageIsStartedAgain [
+	"The user would go on with addresses that Pharo has made null. An image that was only saved goes on as before."
+
+	| results done |
+	results := OrderedCollection new.
+	done := Semaphore new.
+	#( true false ) do: [ :isImageStarting |
+			| leave |
+			leave := Semaphore new.
+			[
+				results add: ([
+						 H2OpenSSLLibrary critical: [
+								 leave wait.
+								 'finished' ] ]
+						 on: H2TLSError
+						 do: [ :error | error messageText ]).
+				done signal ] forkAt: Processor activePriority + 1.
+			H2OpenSSLLibrary startUp: isImageStarting.
+			leave signal.
+			self deny: (done waitTimeoutSeconds: 5) ].
+	self assert: results asArray equals: {
+			H2TLSError imageRestarted messageText.
+			'finished' }
+]
+
+{ #category : 'tests' }
 H2OpenSSLLibraryTest >> testTellsWhichFilesItLookedFor [
 
 	self

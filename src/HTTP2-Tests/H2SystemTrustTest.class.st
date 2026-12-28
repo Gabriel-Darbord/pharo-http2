@@ -101,6 +101,22 @@ H2SystemTrustTest >> testDoesNotWaitLongerThanItMay [
 ]
 
 { #category : 'tests' }
+H2SystemTrustTest >> testEndsAQuestionWhenTheImageIsStartedAgain [
+	"The thread that was asked does not exist any more."
+
+	| answer done |
+	done := Semaphore new.
+	trust := H2TestSystemTrust answering: [ Semaphore new wait ].
+	[
+		answer := trust refusalOf: #(  ) from: 'localhost' within: 5.
+		done signal ] fork.
+	[ trust serverName isNil ] whileTrue: [ 10 milliSeconds wait ].
+	H2SystemTrust startUp: true.
+	self deny: (done waitTimeoutSeconds: 4).
+	self assert: (answer includesSubstring: H2TLSError imageRestarted messageText)
+]
+
+{ #category : 'tests' }
 H2SystemTrustTest >> testIsNotAskedWhenTheAuthoritiesAreGiven [
 
 	self assert: self clientSettings context systemTrust isNil.

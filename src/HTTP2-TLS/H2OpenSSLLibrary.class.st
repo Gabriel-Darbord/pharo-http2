@@ -10,7 +10,8 @@ I look for a file whose name says its version, and never for a plain libssl: on 
 - Linux: OpenSSL 3 of the system first, because the system keeps it up to date. Then OpenSSL 1.1, which the virtual machine brings.
 - Windows: OpenSSL 3 beside the virtual machine, or installed in the directory of the programs. Then OpenSSL 1.1, which the virtual machine brings.
 
-OpenSSL keeps its errors in one list for each thread, and all processes of Pharo run in one thread. So a call and the question why it failed belong together, in one block given to critical:. Such a block never waits for the network, and signals no error.
+OpenSSL keeps its errors in one list for each thread, and all processes of Pharo run in one thread. So a call and the question why it failed belong together, in one block given to critical:. Such a block never waits for the network, and signals no error. When the image is saved in the middle of it and started again, it ends with an H2TLSError, for the memory of OpenSSL is gone.
+
 "
 Class {
 	#name : 'H2OpenSSLLibrary',
@@ -34,7 +35,8 @@ H2OpenSSLLibrary class >> critical: aBlock [
 H2OpenSSLLibrary class >> initialize [
 	"A deadline can stop a process that waits for the lock, which a Mutex does not allow."
 
-	Lock := H2Lock new
+	Lock := H2Lock new.
+	SessionManager default registerSystemClassNamed: self name
 ]
 
 { #category : 'finding' }
@@ -52,6 +54,19 @@ H2OpenSSLLibrary class >> signalNotFound [
 	candidates := self versions flatCollect: [ :each | H2LibSSL uniqueInstance candidatesOfVersion: each ].
 	H2TLSError signal:
 		('No OpenSSL was found, which https needs. These files were looked for: {1}' format: { (', ' join: candidates) })
+]
+
+{ #category : 'system startup' }
+H2OpenSSLLibrary class >> startUp: isImageStarting [
+	"The process that held OpenSSL when the image was saved would go on with addresses that Pharo has made null, and OpenSSL would end the program. This runs before any other process does."
+
+	isImageStarting ifTrue: [ Lock stopOwnerWith: H2TLSError imageRestarted ]
+]
+
+{ #category : 'class initialization' }
+H2OpenSSLLibrary class >> unload [
+
+	SessionManager default unregisterClassNamed: self name
 ]
 
 { #category : 'finding' }

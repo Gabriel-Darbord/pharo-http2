@@ -12,6 +12,8 @@ The system can use the network before it answers. So a thread of its own asks, a
 
 - judging: the function of the system that takes long. I do not call it through uFFI, which knows only one thread for each library;
 - idleWorkers, on the side of the class: the threads that have nothing to do. There are as many as there were questions at the same time.
+- judges, on the side of the class: the processes that ask now. When the image was saved meanwhile and starts again, they get an error instead of going on.
+
 "
 Class {
 	#name : 'H2SystemTrust',
@@ -20,7 +22,9 @@ Class {
 		'judging'
 	],
 	#classInstVars : [
-		'idleWorkers'
+		'idleWorkers',
+		'judges',
+		'judgesMutex'
 	],
 	#category : 'HTTP2-TLS-System',
 	#package : 'HTTP2-TLS',
@@ -40,10 +44,43 @@ H2SystemTrust class >> idleWorkers [
 	^ idleWorkers ifNil: [ idleWorkers := AtomicSharedQueue new ]
 ]
 
+{ #category : 'class initialization' }
+H2SystemTrust class >> initialize [
+
+	judges := IdentitySet new.
+	judgesMutex := Semaphore forMutualExclusion.
+	SessionManager default registerSystemClassNamed: self name
+]
+
 { #category : 'testing' }
 H2SystemTrust class >> isOfThisPlatform [
 
 	^ self subclassResponsibility
+]
+
+{ #category : 'system startup' }
+H2SystemTrust class >> startUp: isImageStarting [
+	"The threads and the memory of the system are gone. A process that was asking would go on without them, and the system would end the program. This runs before any other process does."
+
+	isImageStarting ifFalse: [ ^ self ].
+	idleWorkers := nil.
+	judges do: [ :each | each signalException: H2TLSError imageRestarted ]
+]
+
+{ #category : 'class initialization' }
+H2SystemTrust class >> unload [
+
+	SessionManager default unregisterClassNamed: self name
+]
+
+{ #category : 'private' }
+H2SystemTrust class >> whileJudging: aBlock [
+	"So startUp: finds the process that asks."
+
+	| process |
+	process := Processor activeProcess.
+	judgesMutex critical: [ judges add: process ].
+	^ aBlock ensure: [ judgesMutex critical: [ judges remove: process ] ]
 ]
 
 { #category : 'private' }
@@ -60,7 +97,7 @@ H2SystemTrust class >> withWorker: aBlock [
 H2SystemTrust >> judge: certificates from: serverName [
 	"An error here must not trust anybody."
 
-	^ [ self judgementOf: certificates from: serverName ]
+	^ [ H2SystemTrust whileJudging: [ self judgementOf: certificates from: serverName ] ]
 		  on: Error
 		  do: [ :error | 'the system cannot be asked: ' , error description ]
 ]
