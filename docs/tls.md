@@ -84,10 +84,10 @@ macOS and Windows can use the network before they answer, for example to fetch a
 the server did not send. The image goes on meanwhile. The time counts for the time limit of the
 connection.
 
-They check when the handshake is finished, before any data goes to the server. A server
-that is refused then sees a connection that ends, and has seen the certificate of your
-client, if you gave one. With a file of authorities, OpenSSL checks during the handshake,
-and tells the server why.
+They check before any data goes to the server. A server that is refused sees a connection
+that ends, and does not hear why. With TLS 1.3 it has not seen the certificate of your client
+either. With TLS 1.2 it has, if you gave one. With a file of authorities, OpenSSL checks earlier
+in the handshake, and tells the server why.
 
 ## The server
 
