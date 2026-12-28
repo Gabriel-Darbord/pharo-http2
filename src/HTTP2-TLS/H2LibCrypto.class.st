@@ -65,6 +65,20 @@ H2LibCrypto >> certificatesFrom: anH2TLSPem do: aBlock [
 	^ 1
 ]
 
+{ #category : 'verifying' }
+H2LibCrypto >> checkAddress: address flags: flags certificate: certificate [
+	"Answers 1 when the certificate has the address, which is a text that ends with a zero."
+
+	^ self ffiCall: #( int X509_check_ip_asc #( void * certificate , void * address , uint flags ) )
+]
+
+{ #category : 'verifying' }
+H2LibCrypto >> checkHost: host size: size flags: flags certificate: certificate [
+	"Answers 1 when the certificate has the name."
+
+	^ self ffiCall: #( int X509_check_host #( void * certificate , void * host , size_t size , uint flags , NULL ) )
+]
+
 { #category : 'errors' }
 H2LibCrypto >> clearErrors [
 
@@ -95,6 +109,12 @@ H2LibCrypto >> dataOf: bio [
 H2LibCrypto >> dataOfString: string [
 
 	^ self ffiCall: #( void * ASN1_STRING_get0_data #( void * string ) )
+]
+
+{ #category : 'certificates' }
+H2LibCrypto >> derOf: certificate [
+
+	^ self bytesWrittenBy: [ :bio | self writeDerOf: certificate to: bio ]
 ]
 
 { #category : 'certificates' }

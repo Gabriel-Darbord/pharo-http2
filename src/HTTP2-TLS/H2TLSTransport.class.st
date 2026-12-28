@@ -115,13 +115,18 @@ H2TLSTransport >> grown: aByteArray [
 
 { #category : 'handshake' }
 H2TLSTransport >> handshakeWithin: seconds [
+	"The system can take a part of the time to judge the certificate of a server."
 
 	| start rest |
 	start := Time millisecondClockValue.
-	[ self prepare ] whileFalse: [
+	rest := (seconds * 1000) rounded.
+	[
+		session secondsToWait: rest / 1000.
+		self prepare ] whileFalse: [
 			rest := (seconds * 1000) rounded - (Time millisecondsSince: start).
 			rest > 0 ifFalse: [ H2TLSError signal: ('The TLS handshake was not finished after {1} s' format: { seconds }) ].
-			self waitForInput: rest ]
+			self waitForInput: rest.
+			rest := (seconds * 1000) rounded - (Time millisecondsSince: start) max: 1 ]
 ]
 
 { #category : 'private' }

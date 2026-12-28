@@ -5,6 +5,7 @@
 #   PHARO=130 checks/run.sh h2spec   one of them, on Pharo 13
 #
 # The checks: hpack h2spec peers nginx random hostile timing memory
+# and sites, which needs the Internet and runs only when it is named
 #
 # It downloads the newest image and VM of that Pharo. To use others:
 #
@@ -325,6 +326,13 @@ check_timing() {
 check_memory() {
 	serve_pharo
 	client 1800 "(H2ManyRequests to: 'http://localhost:$plain') run: $requests"
+}
+
+# The curl of the system, not one that was installed: only that one asks the system.
+check_sites() {
+	local curl=curl
+	[ "$(uname -s)" != Darwin ] || curl=/usr/bin/curl
+	within 900 python sites.py "$curl" "$vm" --headless "$(image_for client)" eval
 }
 
 mkdir "$work/image"

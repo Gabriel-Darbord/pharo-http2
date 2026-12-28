@@ -1,12 +1,17 @@
 "
-I am what the connections of a client share: also the certificate authorities that it trusts.
+I am what the connections of a client share: also whom it trusts to sign the certificate of a server.
 
 	context := H2ClientTLSSettings new context.
 	session := context newSessionFor: 'example.com' speaking: 'h2'
+
+- systemTrust: an H2SystemTrust when the system itself judges the certificates. nil when OpenSSL does it, with the authorities of a file or a directory.
 "
 Class {
 	#name : 'H2ClientTLSContext',
 	#superclass : 'H2TLSContext',
+	#instVars : [
+		'systemTrust'
+	],
 	#category : 'HTTP2-TLS-TLS',
 	#package : 'HTTP2-TLS',
 	#tag : 'TLS'
@@ -19,19 +24,28 @@ H2ClientTLSContext >> isVerifying [
 	^ settings acceptsAnyServerCertificate not
 ]
 
+{ #category : 'testing' }
+H2ClientTLSContext >> isVerifyingWithOpenSSL [
+
+	^ self isVerifying and: [ systemTrust isNil ]
+]
+
 { #category : 'private' }
 H2ClientTLSContext >> loadAuthorities [
+	"Answers what is wrong, or nil."
 
+	| problem |
+	self isVerifying ifTrue: [
+			problem := settings certificateAuthoritiesFile
+				           ifNil: [ self loadSystemRoots ]
+				           ifNotNil: [ :file | self loadAuthoritiesFile: file directory: nil ] ].
 	self ssl
-		setVerifyMode: (self isVerifying
+		setVerifyMode: (self isVerifyingWithOpenSSL
 				 ifTrue: [ self verifyPeer ]
 				 ifFalse: [ self verifyNone ])
 		callback: ExternalAddress null
 		context: self address.
-	self isVerifying ifFalse: [ ^ nil ].
-	^ settings certificateAuthoritiesFile
-		  ifNil: [ self loadSystemRoots ]
-		  ifNotNil: [ :file | self loadAuthoritiesFile: file directory: nil ]
+	^ problem
 ]
 
 { #category : 'private' }
@@ -52,8 +66,10 @@ H2ClientTLSContext >> loadSystemRoots [
 	file := H2SystemRoots file.
 	directory := H2SystemRoots directory.
 	(file isNotNil or: [ directory isNotNil ]) ifTrue: [ ^ self loadAuthoritiesFile: file directory: directory ].
-	OSPlatform current isWindows ifTrue: [ ^ self loadWindowsRoots ].
-	^ self noRootsText
+	systemTrust := H2SystemTrust current ifNil: [
+			               OSPlatform current isWindows ifTrue: [ ^ self loadWindowsRoots ].
+			               ^ self noRootsText ].
+	^ nil
 ]
 
 { #category : 'private' }
@@ -95,4 +111,11 @@ H2ClientTLSContext >> noRootsText [
 H2ClientTLSContext >> prepareSide [
 
 	^ self loadAuthorities
+]
+
+{ #category : 'accessing' }
+H2ClientTLSContext >> systemTrust [
+	"Who judges the certificate of the server, or nil when OpenSSL does it or nobody"
+
+	^ systemTrust
 ]

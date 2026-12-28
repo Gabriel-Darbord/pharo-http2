@@ -102,6 +102,13 @@ H2TLSContext >> isVerifying [
 	^ self subclassResponsibility
 ]
 
+{ #category : 'testing' }
+H2TLSContext >> isVerifyingWithOpenSSL [
+	"Whether OpenSSL does this check, during the handshake."
+
+	^ self isVerifying
+]
+
 { #category : 'private' }
 H2TLSContext >> loadAuthorities [
 	"Say whom the other side's certificate must come from."

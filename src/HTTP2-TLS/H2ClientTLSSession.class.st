@@ -4,15 +4,19 @@ I am the client side of TLS on one connection. I tell the server which name I wa
 	session := H2ClientTLSSettings new context newSessionFor: 'example.com' speaking: 'h2'.
 	session handshake. ""false: I need an answer of the server first""
 
+When the authorities come from a file, OpenSSL checks the certificate during the handshake. When the system judges it, on macOS and Windows, I ask an H2SystemTrust at the end of the handshake, and look at the name myself. This is the only time that I wait. #handshake answers true, and I carry data, only after that.
+
 - serverName: the name or the address that the certificate must have;
-- protocol: the only one that I offer.
+- protocol: the only one that I offer;
+- secondsToWait: how long the system may take to judge the certificate.
 "
 Class {
 	#name : 'H2ClientTLSSession',
 	#superclass : 'H2TLSSession',
 	#instVars : [
 		'serverName',
-		'protocol'
+		'protocol',
+		'secondsToWait'
 	],
 	#category : 'HTTP2-TLS-TLS',
 	#package : 'HTTP2-TLS',
@@ -32,10 +36,62 @@ H2ClientTLSSession >> acceptsProtocol: aStringOrNil [
 	^ (aStringOrNil ifNil: [ 'http/1.1' ]) = protocol
 ]
 
+{ #category : 'constants' }
+H2ClientTLSSession >> addressMismatch [
+	"X509_V_ERR_IP_ADDRESS_MISMATCH"
+
+	^ 64
+]
+
+{ #category : 'private - checking' }
+H2ClientTLSSession >> certificatesOf: address [
+	"The bytes of all that the server has sent, its own certificate first"
+
+	| stack |
+	stack := self ssl chainOfConnection: address.
+	stack isNull ifTrue: [ ^ #(  ) ].
+	^ (0 to: (self crypto sizeOfStack: stack) - 1) collect: [ :index | self crypto derOf: (self crypto stack: stack at: index) ]
+]
+
+{ #category : 'private' }
+H2ClientTLSSession >> checkCertificate [
+	"When a process is stopped while it waits for the system, the failure stays, and no data can go to a server that was not checked."
+
+	| trust certificates mismatch refusal |
+	trust := context systemTrust ifNil: [ ^ self ].
+	failure := self failureText: 'The certificate of the server was not checked'.
+	self whileOpen: [ :address |
+			certificates := self certificatesOf: address.
+			mismatch := self mismatchOf: address ].
+	refusal := mismatch ifNil: [ trust refusalOf: certificates from: serverName within: secondsToWait ].
+	failure := refusal ifNotNil: [ self failureText: (self refusalTextFor: refusal) ].
+	self checkFailure
+]
+
 { #category : 'private' }
 H2ClientTLSSession >> handshakeOn: address [
 
 	^ self ssl connect: address
+]
+
+{ #category : 'constants' }
+H2ClientTLSSession >> hostFlags [
+
+	^ self neverCheckSubject + self noPartialWildcards
+]
+
+{ #category : 'constants' }
+H2ClientTLSSession >> hostNameMismatch [
+	"X509_V_ERR_HOSTNAME_MISMATCH"
+
+	^ 62
+]
+
+{ #category : 'initialization' }
+H2ClientTLSSession >> initialize [
+
+	super initialize.
+	secondsToWait := 10
 ]
 
 { #category : 'initialization' }
@@ -62,6 +118,27 @@ H2ClientTLSSession >> isAddress [
 H2ClientTLSSession >> isProtocolRefusal: error [
 
 	^ self crypto isNoProtocolError: error
+]
+
+{ #category : 'private - checking' }
+H2ClientTLSSession >> mismatchOf: address [
+	"Answers what is wrong with the names of the certificate, or nil. The rules are those of a check by OpenSSL, so that they are the same on all systems."
+
+	| stack certificate bytes |
+	stack := self ssl chainOfConnection: address.
+	(stack isNull or: [ (self crypto sizeOfStack: stack) < 1 ]) ifTrue: [ ^ 'it has shown none' ].
+	certificate := self crypto stack: stack at: 0.
+	bytes := serverName utf8Encoded.
+	^ self isAddress
+		  ifTrue: [
+				  (self crypto checkAddress: bytes , #[ 0 ] flags: self hostFlags certificate: certificate) = 1 ifFalse: [
+					  self crypto verifyErrorText: self addressMismatch ] ]
+		  ifFalse: [
+				  (self crypto
+					   checkHost: bytes
+					   size: bytes size
+					   flags: self hostFlags
+					   certificate: certificate) = 1 ifFalse: [ self crypto verifyErrorText: self hostNameMismatch ] ]
 ]
 
 { #category : 'constants' }
@@ -110,12 +187,23 @@ H2ClientTLSSession >> protocolFailure [
 H2ClientTLSSession >> refusalText: verifyResult [
 	"What OpenSSL says of an authority that is not trusted is hard to understand."
 
-	^ 'The certificate of the server is refused for {1}: {2}{3}' format: {
+	^ self refusalTextFor: ((self unknownAuthorityResults includes: verifyResult)
+			   ifTrue: [ 'no trusted authority has signed it, ' ]
+			   ifFalse: [ '' ]) , (self crypto verifyErrorText: verifyResult)
+]
+
+{ #category : 'private' }
+H2ClientTLSSession >> refusalTextFor: aString [
+
+	^ 'The certificate of the server is refused for {1}: {2}' format: {
 			  serverName.
-			  ((self unknownAuthorityResults includes: verifyResult)
-				   ifTrue: [ 'no trusted authority has signed it, ' ]
-				   ifFalse: [ '' ]).
-			  (self crypto verifyErrorText: verifyResult) }
+			  aString }
+]
+
+{ #category : 'handshake' }
+H2ClientTLSSession >> secondsToWait: aNumber [
+
+	secondsToWait := aNumber
 ]
 
 { #category : 'constants' }
@@ -134,7 +222,7 @@ H2ClientTLSSession >> setServerName [
 	parameters := self ssl verifyParametersOfConnection: handle address.
 	self crypto
 		trustEachGivenCertificate: parameters;
-		setHostFlags: self neverCheckSubject + self noPartialWildcards verifyParameters: parameters.
+		setHostFlags: self hostFlags verifyParameters: parameters.
 	bytes := serverName utf8Encoded.
 	isSet := self isAddress
 		         ifTrue: [ (self crypto setAddress: bytes , #[ 0 ] verifyParameters: parameters) = 1 ]

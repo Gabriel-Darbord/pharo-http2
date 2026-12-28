@@ -7,6 +7,8 @@ I am the side of a client that does what no good client does, to see how a serve
 			           onlyVersion: 16r0302 ].
 	session := context newSessionFor: 'localhost' speaking: 'h2'
 
+With #systemTrust: I ask an H2TestSystemTrust instead of the system.
+
 I come from grpc-pharo (GRPCTLSTestClientContext at de98faf).
 "
 Class {
@@ -34,6 +36,12 @@ H2TestClientTLSContext >> initializeSettings: anH2ClientTLSSettings with: aBlock
 	offeredProtocols := #( 'h2' ).
 	aBlock value: self.
 	self initializeSettings: anH2ClientTLSSettings stamps: #(  )
+]
+
+{ #category : 'private' }
+H2TestClientTLSContext >> loadSystemRoots [
+
+	^ systemTrust ifNil: [ super loadSystemRoots ] ifNotNil: [ nil ]
 ]
 
 { #category : 'sessions' }
@@ -75,4 +83,10 @@ H2TestClientTLSContext >> restrictProtocols [
 				number: onlyVersion
 				pointer: ExternalAddress null ].
 	^ nil
+]
+
+{ #category : 'configuring' }
+H2TestClientTLSContext >> systemTrust: anH2SystemTrust [
+
+	systemTrust := anH2SystemTrust
 ]

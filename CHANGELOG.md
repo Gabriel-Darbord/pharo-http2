@@ -10,6 +10,8 @@
   request in a process of its own. Stopping lets the running requests finish.
 - TLS with OpenSSL, for both. HTTP/2 is chosen during the handshake (ALPN). The
   client can use HTTP/1.1 when the server knows nothing else.
+- On macOS, the system checks the certificate of a server. So the client trusts and
+  distrusts what the keychain does. `SSL_CERT_FILE` and `SSL_CERT_DIR` still come first.
 - HTTP/2 without TLS, when the client knows that the server speaks it.
 - A server can ask clients for a certificate, and require it. A handler reads it with
   `clientCertificate`.

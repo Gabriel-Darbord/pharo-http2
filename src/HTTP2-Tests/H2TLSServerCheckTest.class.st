@@ -95,6 +95,14 @@ H2TLSServerCheckTest >> serveWith: anH2TestCertificate [
 	serverContext := self serverSettings context
 ]
 
+{ #category : 'helpers' }
+H2TLSServerCheckTest >> settingsForAnotherAuthority [
+
+	^ H2ClientTLSSettings new
+		  certificateAuthoritiesFile: (H2TestCertificate authorityIn: directory) file;
+		  yourself
+]
+
 { #category : 'tests - accepted' }
 H2TLSServerCheckTest >> testAcceptsANameThatEndsWithADot [
 
@@ -250,11 +258,7 @@ H2TLSServerCheckTest >> testRefusesAnOldProtocol [
 { #category : 'tests - refused' }
 H2TLSServerCheckTest >> testRefusesAnUnknownAuthority [
 
-	{
-		H2ClientTLSSettings new.
-		(H2ClientTLSSettings new
-			 certificateAuthoritiesFile: (H2TestCertificate authorityIn: directory) file;
-			 yourself) } do: [ :each | self assertRefuses: 'localhost' with: each because: 'no trusted authority has signed it' ]
+	self assertRefuses: 'localhost' with: self settingsForAnotherAuthority because: 'no trusted authority has signed it'
 ]
 
 { #category : 'tests - refused' }
@@ -314,7 +318,7 @@ H2TLSServerCheckTest >> testTellsTheServerItsName [
 { #category : 'tests - refused' }
 H2TLSServerCheckTest >> testTellsTheServerWhyItIsRefused [
 
-	self assertRefuses: 'localhost' with: H2ClientTLSSettings new because: 'certificate'.
+	self assertRefuses: 'localhost' with: self settingsForAnotherAuthority because: 'certificate'.
 	self
 		should: [ self carryFrom: client to: server then: [ server handshake ] ]
 		raise: H2TLSError

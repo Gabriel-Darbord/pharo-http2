@@ -1,0 +1,156 @@
+# The servers of the check "sites". checks/sites.py says how it uses them.
+#
+# After a name can stand why the client and curl do not agree about it. The words
+# before a colon say on which systems: macOS, Windows or both.
+
+# Known sites
+www.google.com
+www.youtube.com
+www.facebook.com
+www.instagram.com
+www.whatsapp.com
+www.wikipedia.org
+www.reddit.com
+www.amazon.com
+www.apple.com
+www.microsoft.com
+www.bing.com
+www.yahoo.com
+www.linkedin.com
+www.netflix.com
+www.twitch.tv
+www.spotify.com
+www.ebay.com
+www.paypal.com
+www.adobe.com
+www.dropbox.com
+www.cloudflare.com
+www.mozilla.org
+www.ietf.org
+www.rfc-editor.org
+www.w3.org
+www.eff.org
+letsencrypt.org
+github.com
+gitlab.com
+bitbucket.org
+stackoverflow.com
+www.npmjs.com
+pypi.org
+www.python.org
+www.ruby-lang.org
+www.rust-lang.org
+go.dev
+nodejs.org
+www.java.com
+www.php.net
+www.kernel.org
+www.debian.org
+ubuntu.com
+www.redhat.com
+archlinux.org
+www.freebsd.org
+www.openssl.org
+curl.se
+nginx.org
+httpd.apache.org
+www.docker.com
+kubernetes.io
+pharo.org
+files.pharo.org
+example.com
+www.iana.org
+www.icann.org
+www.bbc.co.uk
+www.theguardian.com
+www.nytimes.com
+www.washingtonpost.com
+www.cnn.com
+www.lemonde.fr
+www.lefigaro.fr
+www.spiegel.de
+www.elpais.com
+www.repubblica.it
+www.asahi.com
+www.service-public.fr
+www.impots.gouv.fr
+www.gov.uk
+www.usa.gov
+www.nasa.gov
+www.nih.gov
+europa.eu
+www.admin.ch
+www.bund.de
+www.canada.ca
+www.mit.edu
+www.stanford.edu
+www.harvard.edu
+www.ox.ac.uk
+www.cam.ac.uk
+www.ethz.ch
+www.epfl.ch
+www.inria.fr
+www.cnrs.fr
+www.oracle.com
+www.ibm.com
+www.intel.com
+www.nvidia.com
+www.samsung.com
+www.sony.com
+www.siemens.com
+www.sap.com
+www.visa.com
+www.mastercard.com
+www.bnpparibas.com
+www.sncf.com
+www.airfrance.fr
+
+# Certificates of badssl.com that are good or bad, and weak TLS
+expired.badssl.com
+wrong.host.badssl.com
+self-signed.badssl.com
+untrusted-root.badssl.com
+revoked.badssl.com macOS: curl first looks into /etc/ssl/cert.pem and asks the system only about the rest, so it does not see that it is revoked
+pinning-test.badssl.com
+no-common-name.badssl.com
+no-subject.badssl.com
+incomplete-chain.badssl.com
+sha256.badssl.com
+sha384.badssl.com
+sha512.badssl.com
+1000-sans.badssl.com
+10000-sans.badssl.com
+ecc256.badssl.com
+ecc384.badssl.com
+rsa2048.badssl.com
+rsa4096.badssl.com
+rsa8192.badssl.com
+extended-validation.badssl.com
+mixed.badssl.com
+cbc.badssl.com macOS Windows: HTTP/2 forbids its ciphers (RFC 9113, appendix A), and the client offers none of them
+rc4-md5.badssl.com macOS: HTTP/2 forbids its ciphers (RFC 9113, appendix A), and the client offers none of them
+rc4.badssl.com macOS: HTTP/2 forbids its ciphers (RFC 9113, appendix A), and the client offers none of them
+3des.badssl.com macOS: HTTP/2 forbids its ciphers (RFC 9113, appendix A), and the client offers none of them
+null.badssl.com
+static-rsa.badssl.com macOS Windows: HTTP/2 forbids its ciphers (RFC 9113, appendix A), and the client offers none of them
+dh480.badssl.com
+dh512.badssl.com
+dh1024.badssl.com macOS: the client offers only ciphers with elliptic curves (ECDHE), as the browsers do
+dh2048.badssl.com macOS Windows: the client offers only ciphers with elliptic curves (ECDHE), as the browsers do
+dh-small-subgroup.badssl.com macOS: the client offers only ciphers with elliptic curves (ECDHE), as the browsers do
+dh-composite.badssl.com macOS: the client offers only ciphers with elliptic curves (ECDHE), as the browsers do
+tls-v1-0.badssl.com:1010 macOS: HTTP/2 needs TLS 1.2
+tls-v1-1.badssl.com:1011 macOS: HTTP/2 needs TLS 1.2
+tls-v1-2.badssl.com:1012
+no-sct.badssl.com
+invalid-expected-sct.badssl.com
+superfish.badssl.com
+edellroot.badssl.com
+dsdtestprovider.badssl.com
+preact-cli.badssl.com
+webpack-dev-server.badssl.com
+captive-portal.badssl.com
+mitm-software.badssl.com
+sha1-2016.badssl.com
+sha1-2017.badssl.com
+sha1-intermediate.badssl.com

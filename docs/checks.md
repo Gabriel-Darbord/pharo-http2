@@ -31,6 +31,12 @@ one check fails, and then says where the logs are.
 | `timing` | Compares HTTP/2 with Zinc, see [HTTP/2 or Zinc](zinc.md). |
 | `memory` | Sends many requests and looks at the memory of both sides ten times. |
 
+One more check needs the Internet, and runs only when it is named:
+
+| Check | What it does |
+| --- | --- |
+| `sites` | Asks the client and the `curl` of the system about 100 known sites and the bad certificates of [badssl.com](https://badssl.com). Both have to trust the same ones. [The list](../checks/sites.txt) gives the reason for each difference, and one without a reason is a failure. |
+
 The versions of h2spec, nginx, the Python packages and the test cases are pinned in the
 scripts. Nothing of them is in this repository.
 

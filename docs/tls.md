@@ -59,9 +59,29 @@ client tlsSettings certificateAuthoritiesFile: 'authority.pem'
   change what is sent. A server with a certificate of its own does not need it: give
   that certificate to `certificateAuthoritiesFile:`.
 
-The authorities of the system are those of `SSL_CERT_FILE` and `SSL_CERT_DIR`, if set.
-Otherwise they are those of the usual file on macOS and Linux, and of the certificate
-store on Windows. The Windows part has never been run.
+### Whom the system trusts
+
+When you give no file, the system decides:
+
+- **Linux**: OpenSSL checks the certificate, with the file of authorities that the system
+  keeps.
+- **macOS**: macOS itself checks it, as it does for Safari. So the keychain counts: an
+  authority that you or your administrator added is trusted, and one that you distrust is
+  refused. macOS also refuses a certificate that it knows to be revoked.
+- **`SSL_CERT_FILE` and `SSL_CERT_DIR`** come first everywhere. When one of them is set,
+  OpenSSL checks the certificate with the authorities that it names.
+
+The rules for the name of the server are the same on all systems. Only the alternative names
+of the certificate count, and a star stands for one whole part of a name.
+
+macOS can use the network before it answers, for example to fetch a certificate that the
+server did not send. The image goes on meanwhile. The time counts for the time limit of the
+connection.
+
+macOS checks when the handshake is finished, before any data goes to the server. A server
+that is refused then sees a connection that ends, and has seen the certificate of your
+client, if you gave one. With a file of authorities, OpenSSL checks during the handshake,
+and tells the server why.
 
 ## The server
 
