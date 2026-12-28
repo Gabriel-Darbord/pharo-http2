@@ -204,7 +204,8 @@ See [Limits](limits.md). Set them before `start`.
 - The option `reader:` has no effect. Use `streamsBodies:`.
 - A request says `HTTP/1.1` as its version, for Zinc has no name for HTTP/2.
 - The headers of HTTP/1.1 that concern a connection, such as `Connection` and
-  `Transfer-Encoding`, are left out of the requests and the answers. The server writes its own.
+  `Transfer-Encoding`, are left out of the requests and the answers. So are those that
+  `Connection` names. The server writes its own.
 - A handler cannot answer a status below 200, so it cannot change to WebSocket. The server sends 100 by itself when the
   client waits for it and somebody reads the body.
 - When a request has the same header twice with equal values, Zinc keeps one of them.

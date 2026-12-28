@@ -123,7 +123,14 @@ H2ServerConnection >> handle: aStream [
 			aStream
 				handlerIsOver;
 				releaseRoom.
-			lock critical: [ runningCount := runningCount - 1 ] ]
+			lock critical: [ self handlerIsOver ] ]
+]
+
+{ #category : 'streams' }
+H2ServerConnection >> handlerIsOver [
+	"The lock is held."
+
+	runningCount := runningCount - 1
 ]
 
 { #category : 'initialization' }

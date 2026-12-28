@@ -3,7 +3,7 @@ I read the requests of a connection that speaks HTTP/1.1, one after the other. I
 
 	(H1RequestReader connection: connection transport: transport limits: limits) next headers
 
-The limits say how large the headers can be, and count them as HTTP/2 does. H1Refusal says that a request cannot be read, or is too large.
+The limits say how large the headers can be. I count the lines as they come, and then the headers that they become, as HTTP/2 counts them. H1Refusal says that a request cannot be read, or is too large.
 
 I read the next request only when the one before has its answer, and a body only when there is room for it. The connection waits for both.
 
@@ -155,6 +155,7 @@ H1RequestReader >> nextPiece [
 
 { #category : 'private' }
 H1RequestReader >> nextRequest [
+	"The lines were counted as they came. The headers that they become can count more, for the first line becomes several."
 
 	| head headers |
 	head := self readHead.
@@ -166,6 +167,7 @@ H1RequestReader >> nextRequest [
 	headers := head headersWithScheme: (transport isSecure
 			            ifTrue: [ 'https' ]
 			            ifFalse: [ 'http' ]).
+	(headers sumNumbers: [ :each | each size ]) > limits maximumHeaderListSize ifTrue: [ self refuseLineWith: 431 ].
 	streamId := streamId + 2.
 	startedAt := nil.
 	^ self frameOf: headers

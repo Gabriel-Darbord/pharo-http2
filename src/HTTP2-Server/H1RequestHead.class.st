@@ -78,6 +78,13 @@ H1RequestHead >> authorityAndPath [
 ]
 
 { #category : 'accessing' }
+H1RequestHead >> connectionOptions [
+	"What the Connection headers say: close or keep-alive, and the names of headers that concern only this connection (RFC 9110, 7.6.1)."
+
+	^ (self valuesOf: 'connection') flatCollect: [ :each | each asLowercase findTokens: ', ' , String tab ]
+]
+
+{ #category : 'accessing' }
 H1RequestHead >> contentLength [
 	"0 without a body. The same length twice is no doubt, two lengths are."
 
@@ -101,13 +108,14 @@ H1RequestHead >> headerFrom: anAssociation [
 
 { #category : 'converting' }
 H1RequestHead >> headersWithScheme: aString [
-	"Those of the same request in HTTP/2, as HPACKHeaders. What only concerns the connection is left out. CONNECT would make a tunnel of it."
+	"Those of the same request in HTTP/2, as HPACKHeaders. What only concerns the connection is left out, and a stranger can name thousands of such headers, hence the set. CONNECT would make a tunnel of it."
 
 	| place dropped |
 	method = 'CONNECT' ifTrue: [ H1Refusal status: 501 text: 'This server is no proxy' ].
 	place := self authorityAndPath.
-	dropped := H2MessageWriter connectionNames.
-	self isOld ifTrue: [ dropped := dropped copyWith: 'expect' ].
+	dropped := H2MessageWriter connectionNames asSet.
+	dropped addAll: self connectionOptions.
+	self isOld ifTrue: [ dropped add: 'expect' ].
 	^ Array streamContents: [ :stream |
 			  stream
 				  nextPut: (HPACKHeader name: ':method' value: method);
@@ -163,8 +171,7 @@ H1RequestHead >> isChunked [
 H1RequestHead >> isLast [
 	"Whether the connection ends after the answer (RFC 9112, 9.3)."
 
-	^ self isOld or: [
-		  (self valuesOf: 'connection') anySatisfy: [ :each | (each asLowercase findTokens: ', ' , String tab) includes: 'close' ] ]
+	^ self isOld or: [ self connectionOptions includes: 'close' ]
 ]
 
 { #category : 'testing' }

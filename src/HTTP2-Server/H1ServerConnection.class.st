@@ -5,7 +5,7 @@ I am the connection of a client that speaks HTTP/1.1. An H2ServerConnection give
 	server start.
 	ZnEasy get: 'http://localhost:8080/'
 
-HTTP/1.1 has one request at a time, so I have one stream at most, an H1ServerStream. The next request waits until the answer of the one before has left. No window is told to the client: I stop reading when it is full.
+HTTP/1.1 has one request at a time, so I have one stream at most, an H1ServerStream. The next request waits until the answer of the one before has left, and until fewer handlers run than the limit of streams allows. No window is told to the client: I stop reading when it is full.
 
 What HTTP/2 says with a frame, HTTP/1.1 can mostly say only with the end of the connection. So I end after an answer when the client asks for it, when it speaks HTTP/1.0, when the server stops, and when the answer was complete before the body of the request. An answer that fails in the middle ends the connection too, so that the client does not take it for a whole one.
 
@@ -105,6 +105,20 @@ H1ServerConnection >> fillBuffer [
 
 	lock critical: [ self endIfDrained ].
 	^ super fillBuffer
+]
+
+{ #category : 'streams' }
+H1ServerConnection >> handlerIsOver [
+
+	super handlerIsOver.
+	self wakeReader
+]
+
+{ #category : 'streams' }
+H1ServerConnection >> hasRoomForRequest [
+	"Whether the answer to the last request has left. A handler can still work after that, and mostly does for a moment. It counts for the limit of streams, but the client cannot know that. So the next request waits for it, where HTTP/2 refuses."
+
+	^ streams isEmpty and: [ runningCount = 0 or: [ runningCount < limits maximumStreams ] ]
 ]
 
 { #category : 'initialization' }
@@ -230,20 +244,18 @@ H1ServerConnection >> startWith: aByteArray since: milliseconds [
 
 { #category : 'streams' }
 H1ServerConnection >> streamIsOver: aStream ignoring: aBoolean [
-	"The process that reads waits for this."
 
 	super streamIsOver: aStream ignoring: aBoolean.
-	changed signalAll.
-	transport wakeReader
+	self wakeReader
 ]
 
 { #category : 'streams' }
 H1ServerConnection >> waitForAnswer [
 	"The next request has to wait until the answer to this one has left. Meanwhile I read a little of it, for only so I learn that the client has gone."
 
-	[ streams isEmpty ] whileFalse: [
+	[ self hasRoomForRequest ] whileFalse: [
 			reader isFull
-				ifTrue: [ self waitUntil: [ streams isEmpty ] ]
+				ifTrue: [ self waitUntil: [ self hasRoomForRequest ] ]
 				ifFalse: [ reader receiveAhead ] ].
 	self waitUntil: [ isRefusing not ]
 ]
@@ -269,6 +281,14 @@ H1ServerConnection >> waitUntil: aBlock [
 			within: self tick
 			ifTimedOut: [ false ] ] whileFalse: [ self checkTimes ].
 	isEnding ifTrue: [ H2ConnectionOver signal ]
+]
+
+{ #category : 'streams' }
+H1ServerConnection >> wakeReader [
+	"The process that reads can wait for a change of mine, or for the client. The lock is held."
+
+	changed signalAll.
+	transport wakeReader
 ]
 
 { #category : 'writing' }

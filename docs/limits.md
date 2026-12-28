@@ -86,11 +86,13 @@ The limits of Zinc work too: `maximumEntitySize:` for the body of one request, a
 The same limits hold for a client of the server that speaks HTTP/1.1. Some of them look
 different there:
 
-- A connection has one request at a time, so `maximumStreams` is never reached.
-  `maximumConnections` counts the connections of both protocols together.
+- A connection has one request at a time. But a handler can go on after its answer, and counts for
+  `maximumStreams` until it ends. The next request then waits, where HTTP/2 refuses it.
+- `maximumConnections` counts the connections of both protocols together.
 - Where HTTP/2 refuses a stream, the client gets 503, and the connection ends.
-- `maximumHeaderListSize` counts the first line, the headers and the trailers, in the same way as
-  for HTTP/2. A client that sends more gets 431, or the answer of `largeHeadersAnswer:`.
+- `maximumHeaderListSize` counts the lines as they come, those for the connection too, with
+  32 bytes more for each. Then it counts the headers that the same request has in HTTP/2. When
+  one of the two is too large, the client gets 431, or the answer of `largeHeadersAnswer:`.
 - `streamWindow` says how much of a body waits for its handler. The server reads no more then.
 - `handshakeSeconds` is the time until the first request is asked for, `transferSeconds` the time
   for the rest of its headers, and `idleSeconds` the time between two requests.

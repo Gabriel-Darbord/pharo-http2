@@ -155,13 +155,13 @@ H1AnswerWriter >> writeHeaders: headers isLast: lastBoolean withTrailers: traile
 	code < 200 ifFalse: [
 			isStarted := true.
 			isLast := lastBoolean.
-			isComplete := endBoolean.
 			isWithoutBody := isHead or: [ #( 204 304 ) includes: code ].
 			(code = 204 or: [ trailersBoolean and: [ isHead not ] ]) ifTrue: [
 				fields := fields reject: [ :each | each name = 'content-length' ] ].
 			isWithoutBody ifFalse: [ fields := fields , (self framingFor: fields endStream: endBoolean) ].
 			lastBoolean ifTrue: [ fields := fields copyWith: (HPACKHeader name: 'connection' value: 'close') ] ].
-	self writeFields: fields
+	self writeFields: fields.
+	endBoolean ifTrue: [ self writeEnd ]
 ]
 
 { #category : 'private' }

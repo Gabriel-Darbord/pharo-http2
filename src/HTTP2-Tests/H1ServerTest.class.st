@@ -57,6 +57,23 @@ H1ServerTest >> tearDown [
 	super tearDown
 ]
 
+{ #category : 'tests' }
+H1ServerTest >> testAnswersWithoutEntity [
+	"The next answer never becomes the body of the one before."
+
+	server onRequest: [ :request |
+			| code response |
+			code := request uri firstPathSegment asInteger.
+			response := ZnResponse ok: (ZnEntity text: 'Hello').
+			code = 200 ifFalse: [ response statusLine: (ZnStatusLine code: code) ].
+			response ].
+	#( 200 204 205 304 200 ) do: [ :code |
+			oldClient get: server localUrl asString , code asString.
+			self assert: oldClient response code equals: code.
+			code = 200 ifTrue: [ self assert: oldClient contents equals: 'Hello' ] ].
+	self assert: server connections size equals: 1
+]
+
 { #category : 'tests - limits' }
 H1ServerTest >> testBodyThatNeverFits [
 

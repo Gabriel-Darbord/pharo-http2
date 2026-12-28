@@ -260,6 +260,20 @@ H1ServerConnectionTest >> testAnswerWithoutLength [
 ]
 
 { #category : 'tests - ending' }
+H1ServerConnectionTest >> testAnswerWithoutTheBodyOfItsLength [
+	"Else the client would take the next answer for the body."
+
+	self serve: [ :stream |
+			stream
+				sendHeaders: (self status: stream request path allButFirst) , { (HPACKHeader name: 'content-length' value: '5') }
+				endStream: true ].
+	self send: 'HEAD /200 HTTP/1.1|Host: a||GET /304 HTTP/1.1|Host: a||GET /200 HTTP/1.1|Host: a||GET /304 HTTP/1.1|Host: a||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||'.
+	self assertAnswer: 'HTTP/1.1 304 Not Modified|content-length: 5||'.
+	self assertLastAnswer: 'HTTP/1.1 200 OK|content-length: 5||'
+]
+
+{ #category : 'tests - ending' }
 H1ServerConnectionTest >> testBodyThatDoesNotCome [
 
 	| failure |
@@ -342,6 +356,41 @@ H1ServerConnectionTest >> testHTTP10 [
 	self assert: seen asArray equals: #( 'localhost' )
 ]
 
+{ #category : 'tests' }
+H1ServerConnectionTest >> testHandlerThatWorksAfterItsAnswer [
+	"It counts for the limit of streams. A client of HTTP/1.1 cannot know that, so its next request waits."
+
+	| running most |
+	limits maximumStreams: 1.
+	running := most := 0.
+	self serve: [ :stream |
+			running := running + 1.
+			most := most max: running.
+			self answer: 'Hello' on: stream.
+			(Delay forMilliseconds: 50) wait.
+			running := running - 1 ].
+	self send: 'GET / HTTP/1.1|Host: a||GET / HTTP/1.1|Host: a||'.
+	2 timesRepeat: [ self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello' ].
+	self send: 'GET / HTTP/1.1|Host: a||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
+	self assert: most equals: 1
+]
+
+{ #category : 'tests' }
+H1ServerConnectionTest >> testHandlerThatWorksOnHoldsNobody [
+	"There is room for another one."
+
+	| gate |
+	limits maximumStreams: 2.
+	gate := Semaphore new.
+	self serve: [ :stream |
+			self answer: 'Hello' on: stream.
+			stream request path = '/1' ifTrue: [ gate wait ] ].
+	self send: 'GET /1 HTTP/1.1|Host: a||GET /2 HTTP/1.1|Host: a||'.
+	2 timesRepeat: [ self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello' ].
+	gate signal
+]
+
 { #category : 'tests - ending' }
 H1ServerConnectionTest >> testHandlerWithHalfAnAnswer [
 	"The client must not take it for a whole one."
@@ -392,6 +441,30 @@ H1ServerConnectionTest >> testHeaderWithTheEndOfALine [
 	self send: 'GET / HTTP/1.1|Host: a||'.
 	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 0||'.
 	self assert: failures size equals: 2
+]
+
+{ #category : 'tests - refused' }
+H1ServerConnectionTest >> testHeadersCountAsInHTTP2 [
+	"The four pseudo-headers of this request count 170 bytes, and its two lines less."
+
+	limits maximumHeaderListSize: 170.
+	self serveEcho.
+	self send: 'GET /size HTTP/1.1|Host: a||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 10||GET /size '.
+	self assert: seen first size equals: 170.
+	seen removeAll.
+	limits maximumHeaderListSize: 169.
+	self assertRefused: 431 after: 'GET /size HTTP/1.1|Host: a||'
+]
+
+{ #category : 'tests' }
+H1ServerConnectionTest >> testHeadersThatConnectionNames [
+	"RFC 9110, 7.6.1: they concern only this connection, as in H2MessageWriter."
+
+	self serveEcho.
+	self send: 'GET / HTTP/1.1|Host: a|Connection: keep-alive, X-Hop|X-Hop: 1|X-End: 2|connection: X-Other|X-Other: 3||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 6||GET / '.
+	self assert: (seen first fields collect: [ :each | each asAssociation ] as: Array) equals: { ('x-end' -> '2') }
 ]
 
 { #category : 'tests - ending' }
@@ -498,6 +571,14 @@ H1ServerConnectionTest >> testRefusesDoubtfulLengths [
 	#( 'Transfer-Encoding: gzip, chunked' 'Transfer-Encoding: identity' 'Transfer-Encoding: xchunked' 'Transfer-Encoding: chunked|Transfer-Encoding: chunked'
 	   'Transfer-Encoding: ' ) do: [ :each | self assertRefused: 501 after: 'POST / HTTP/1.1|Host: a|' , each , '||' ].
 	self assertRefused: 400 after: 'POST / HTTP/1.0|Host: a|Transfer-Encoding: chunked||'
+]
+
+{ #category : 'tests - refused' }
+H1ServerConnectionTest >> testRefusesEveryRequest [
+	"No handler ends, so there is nothing to wait for."
+
+	limits maximumStreams: 0.
+	self assertRefused: 503 after: 'GET / HTTP/1.1|Host: a||'
 ]
 
 { #category : 'tests - refused' }
