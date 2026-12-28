@@ -95,7 +95,8 @@ different there:
   one of the two is too large, the client gets 431, or the answer of `largeHeadersAnswer:`.
 - `streamWindow` says how much of a body waits for its handler. The server reads no more then.
 - `handshakeSeconds` is the time until the first request is asked for, `transferSeconds` the time
-  for the rest of its headers, and `idleSeconds` the time between two requests.
+  for the rest of its headers, and `idleSeconds` the time between two requests. A request that
+  waits for the handler of the one before does not count as silence.
 - There is no PING, so `keepAliveSeconds` has no meaning.
 - A body can come in chunks of one byte, as it can come in DATA frames of one byte. No limit
   ends such a body: it takes no memory. A connection that sends without a pause stops reading now

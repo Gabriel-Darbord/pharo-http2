@@ -13,7 +13,8 @@ I read the next request only when the one before has its answer, and a body only
 - rest: how many bytes are left of the body, or of the chunk when the body comes in chunks. nil before the first chunk;
 - isBodyOver: nothing more belongs to the request;
 - isOld: the client speaks HTTP/1.0;
-- isLast: the client asks nothing after this request.
+- isLast: the client asks nothing after this request;
+- connectionOptions: the names in the Connection headers of the request, a Set. Trailers with these names concern only this connection too.
 
 "
 Class {
@@ -27,7 +28,8 @@ Class {
 		'isChunked',
 		'isBodyOver',
 		'isOld',
-		'isLast'
+		'isLast',
+		'connectionOptions'
 	],
 	#category : 'HTTP2-Server',
 	#package : 'HTTP2-Server'
@@ -162,6 +164,7 @@ H1RequestReader >> nextRequest [
 	isOld := head isOld.
 	isLast := head isLast.
 	isChunked := head isChunked.
+	connectionOptions := head connectionOptions asSet.
 	rest := isChunked ifFalse: [ head contentLength ].
 	isBodyOver := rest = 0.
 	headers := head headersWithScheme: (transport isSecure
@@ -183,7 +186,7 @@ H1RequestReader >> nextTrailers [
 	[ (line := self nextHeadLine) isEmpty ] whileFalse: [
 			| field |
 			field := H1RequestHead fieldIn: line.
-			trailers add: (HPACKHeader name: field key value: field value) ].
+			(connectionOptions includes: field key) ifFalse: [ trailers add: (HPACKHeader name: field key value: field value) ] ].
 	isBodyOver := true.
 	startedAt := nil.
 	^ trailers ifEmpty: [ H2DataFrame streamId: streamId bytes: #[  ] endStream: true ] ifNotEmpty: [ self frameOf: trailers ]

@@ -30,6 +30,9 @@ The client decides what is spoken:
   gets HTTP/1.1. The server ignores a request to change to HTTP/2 (`Upgrade: h2c`), and answers
   it in HTTP/1.1.
 
+A server with TLS that runs while you load a new version of this library goes on as before.
+Stop it and start it again when the old version had no HTTP/1.1.
+
 The same handlers answer both, and the same [limits](limits.md) hold. All that this page says
 is true for both, with these differences for HTTP/1.1:
 
@@ -205,7 +208,7 @@ See [Limits](limits.md). Set them before `start`.
 - A request says `HTTP/1.1` as its version, for Zinc has no name for HTTP/2.
 - The headers of HTTP/1.1 that concern a connection, such as `Connection` and
   `Transfer-Encoding`, are left out of the requests and the answers. So are those that
-  `Connection` names. The server writes its own.
+  `Connection` names, also among the trailers of a request. The server writes its own.
 - A handler cannot answer a status below 200, so it cannot change to WebSocket. The server sends 100 by itself when the
   client waits for it and somebody reads the body.
 - When a request has the same header twice with equal values, Zinc keeps one of them.

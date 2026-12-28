@@ -47,6 +47,13 @@ H1ServerConnection >> buffer [
 ]
 
 { #category : 'times' }
+H1ServerConnection >> checkIdle [
+	"The next request can wait here for a handler, and then the client has asked for something."
+
+	self hasRoomForRequest ifTrue: [ super checkIdle ]
+]
+
+{ #category : 'times' }
 H1ServerConnection >> checkPeer [
 	"HTTP/1.1 has no way to ask whether the client is there."
 
@@ -109,8 +116,10 @@ H1ServerConnection >> fillBuffer [
 
 { #category : 'streams' }
 H1ServerConnection >> handlerIsOver [
+	"The time without a request begins now, for the next one could not start before."
 
 	super handlerIsOver.
+	streamsAt := Time millisecondClockValue.
 	self wakeReader
 ]
 

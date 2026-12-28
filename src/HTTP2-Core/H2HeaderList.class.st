@@ -26,6 +26,13 @@ H2HeaderList class >> connectionHeaderNames [
 	^ #( 'connection' 'keep-alive' 'proxy-connection' 'transfer-encoding' 'upgrade' )
 ]
 
+{ #category : 'accessing' }
+H2HeaderList class >> connectionOptionsIn: values [
+	"What the values of all Connection headers of a message in HTTP/1.1 say, in lowercase: close or keep-alive, and the names of headers that concern only this connection (RFC 9110, 7.6.1). Spaces and tabs can stand around a comma."
+
+	^ values flatCollect: [ :each | each asLowercase findTokens: ', ' , String tab ]
+]
+
 { #category : 'instance creation' }
 H2HeaderList class >> from: headers [
 	"Signals H2MalformedMessage when they break a rule."

@@ -79,9 +79,9 @@ H1RequestHead >> authorityAndPath [
 
 { #category : 'accessing' }
 H1RequestHead >> connectionOptions [
-	"What the Connection headers say: close or keep-alive, and the names of headers that concern only this connection (RFC 9110, 7.6.1)."
+	"close or keep-alive, and the names of headers that concern only this connection."
 
-	^ (self valuesOf: 'connection') flatCollect: [ :each | each asLowercase findTokens: ', ' , String tab ]
+	^ H2HeaderList connectionOptionsIn: (self valuesOf: 'connection')
 ]
 
 { #category : 'accessing' }

@@ -696,6 +696,21 @@ H1ServerConnectionTest >> testRequestLooksLikeHTTP2 [
 			('content-length' -> '2') }
 ]
 
+{ #category : 'tests - ending' }
+H1ServerConnectionTest >> testRequestThatWaitsIsNotIdle [
+	"It is here, and waits for the handler of the one before, longer than it takes until the times are looked at. The time without a request begins after that handler."
+
+	limits
+		maximumStreams: 1;
+		idleSeconds: 0.1.
+	self serve: [ :stream |
+			self answer: 'Hello' on: stream.
+			stream request path = '/1' ifTrue: [ (Delay forMilliseconds: 700) wait ] ].
+	self send: 'GET /1 HTTP/1.1|Host: a||GET /2 HTTP/1.1|Host: a||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
+	self assertLastAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'
+]
+
 { #category : 'tests - refused' }
 H1ServerConnectionTest >> testSaysNothingToWhatIsNotHTTP [
 	"h2spec begins with such a line, and wants an end that is not HTTP/1.1."
@@ -796,6 +811,28 @@ H1ServerConnectionTest >> testTrailersOfTheRequest [
 	self send: 'POST /1 HTTP/1.1|Host: a|Transfer-Encoding: chunked||1|a|0|Sum: 97||'.
 	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
 	self assert: (trailers collect: [ :each | each asAssociation ] as: Array) equals: { ('sum' -> '97') }
+]
+
+{ #category : 'tests' }
+H1ServerConnectionTest >> testTrailersThatConnectionNames [
+	"They are left out as the headers are."
+
+	| trailers |
+	self serve: [ :stream |
+			self bodyOf: stream.
+			trailers := stream trailers
+				            ifNil: [ #(  ) ]
+				            ifNotNil: [ :list | list fields collect: [ :each | each asAssociation ] as: Array ].
+			self answer: 'Hello' on: stream ].
+	self send: 'POST / HTTP/1.1|Host: a|Connection: X-Hop|X-Hop: 1|Transfer-Encoding: chunked||1|a|0|x-hop: 2|X-End: 3||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
+	self assert: trailers equals: { ('x-end' -> '3') }.
+	self send: 'POST / HTTP/1.1|Host: a|Connection: X-Hop|Transfer-Encoding: chunked||1|a|0|X-Hop: 2||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
+	self assertEmpty: trailers.
+	self send: 'POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||1|a|0|X-Hop: 2||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 5||Hello'.
+	self assert: trailers equals: { ('x-hop' -> '2') }
 ]
 
 { #category : 'tests' }
