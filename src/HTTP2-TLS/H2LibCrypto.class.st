@@ -39,13 +39,6 @@ H2LibCrypto >> bytesWrittenBy: aBlock [
 		  bytes ] ensure: [ self freeBIO: bio ]
 ]
 
-{ #category : 'verifying' }
-H2LibCrypto >> certificateFrom: pointerHolder size: size [
-	"DER"
-
-	^ self ffiCall: #( void * d2i_X509 #( NULL , void * pointerHolder , long size ) )
-]
-
 { #category : 'reading PEM' }
 H2LibCrypto >> certificatesFrom: anH2TLSPem do: aBlock [
 	"The block gets the address of each certificate, and answers 1 when it could use it. I do the same when there is at least one, and all could be read and used. Otherwise the reason is in the list of errors."

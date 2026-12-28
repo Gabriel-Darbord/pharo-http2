@@ -8,7 +8,7 @@ I look for a file whose name says its version, and never for a plain libssl: on 
 
 - macOS: the files that the virtual machine brings. Pharo also looks beside the image, and in the directories of Homebrew when the virtual machine has none.
 - Linux: OpenSSL 3 of the system first, because the system keeps it up to date. Then OpenSSL 1.1, which the virtual machine brings.
-- Windows: the files that the virtual machine brings, in its own directory only.
+- Windows: OpenSSL 3 beside the virtual machine, or installed in the directory of the programs. Then OpenSSL 1.1, which the virtual machine brings.
 
 OpenSSL keeps its errors in one list for each thread, and all processes of Pharo run in one thread. So a call and the question why it failed belong together, in one block given to critical:. Such a block never waits for the network, and signals no error.
 "
@@ -80,7 +80,7 @@ H2OpenSSLLibrary >> baseName [
 H2OpenSSLLibrary >> canLoad: aString [
 
 	^ OSPlatform current isWindows
-		  ifTrue: [ aString asFileReference exists ]
+		  ifTrue: [ aString asFileReference exists and: [ H2WindowsLinker uniqueInstance canLoad: aString ] ]
 		  ifFalse: [ H2DynamicLinker uniqueInstance canLoad: aString ]
 ]
 
@@ -99,6 +99,19 @@ H2OpenSSLLibrary >> fileOfVersion: aString [
 	"Answers nil when there is none."
 
 	^ (self candidatesOfVersion: aString) detect: [ :each | self canLoad: each ] ifNone: [ nil ]
+]
+
+{ #category : 'private' }
+H2OpenSSLLibrary >> installedDirectoriesIn: aFileReference [
+	"The installers of OpenSSL do not agree about the name of their directory, but OpenSSL is a part of it. The libraries are in it or in its bin."
+
+	| installed |
+	aFileReference exists ifFalse: [ ^ #(  ) ].
+	installed := aFileReference directories select: [ :each | each basename includesSubstring: 'openssl' caseSensitive: false ].
+	^ (installed sorted: [ :a :b | a basename > b basename ]) asArray flatCollect: [ :each |
+			  {
+				  (each / 'bin').
+				  each } ]
 ]
 
 { #category : 'accessing' }
@@ -132,9 +145,20 @@ H2OpenSSLLibrary >> unixCandidatesOfVersion: aString [
 
 { #category : 'private' }
 H2OpenSSLLibrary >> windowsCandidatesOfVersion: aString [
-	"Windows would also look in directories where another program can have put a file."
+	"Always full paths, for with a name alone Windows would also look in directories where another program can have put a file."
 
-	^ { (Smalltalk vm binary parent / ('{1}-{2}-x64.dll' format: {
-			    self baseName.
-			    (aString copyReplaceAll: '.' with: '_') })) fullName }
+	| name |
+	name := '{1}-{2}-x64.dll' format: {
+			        self baseName.
+			        (aString copyReplaceAll: '.' with: '_') }.
+	^ self windowsDirectories collect: [ :each | (each / name) fullName ]
+]
+
+{ #category : 'private' }
+H2OpenSSLLibrary >> windowsDirectories [
+	"Only an administrator can write in the directory of the programs."
+
+	| programs |
+	programs := OSEnvironment current at: 'ProgramFiles' ifAbsent: [ 'C:\Program Files' ].
+	^ { Smalltalk vm binary parent } , (self installedDirectoriesIn: programs asFileReference)
 ]

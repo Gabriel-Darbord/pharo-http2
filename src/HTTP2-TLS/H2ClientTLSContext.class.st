@@ -66,26 +66,8 @@ H2ClientTLSContext >> loadSystemRoots [
 	file := H2SystemRoots file.
 	directory := H2SystemRoots directory.
 	(file isNotNil or: [ directory isNotNil ]) ifTrue: [ ^ self loadAuthoritiesFile: file directory: directory ].
-	systemTrust := H2SystemTrust current ifNil: [
-			               OSPlatform current isWindows ifTrue: [ ^ self loadWindowsRoots ].
-			               ^ self noRootsText ].
+	systemTrust := H2SystemTrust current ifNil: [ ^ self noRootsText ].
 	^ nil
-]
-
-{ #category : 'private' }
-H2ClientTLSContext >> loadWindowsRoots [
-	"One that OpenSSL cannot read is skipped."
-
-	| store count |
-	store := self ssl certificateStoreOfContext: self address.
-	count := 0.
-	H2WindowsCertificateStore uniqueInstance rootsDo: [ :pointerHolder :size |
-			| certificate |
-			certificate := self crypto certificateFrom: pointerHolder size: size.
-			certificate isNull ifFalse: [
-					count := count + (self crypto addCertificate: certificate toStore: store).
-					self crypto freeCertificate: certificate ] ].
-	^ count = 0 ifTrue: [ self noRootsText ]
 ]
 
 { #category : 'private' }

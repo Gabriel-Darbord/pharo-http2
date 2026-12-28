@@ -29,6 +29,16 @@ H2ClientTLSSession class >> context: anH2ClientTLSContext serverName: aString pr
 	^ self basicNew initializeContext: anH2ClientTLSContext serverName: aString protocol: aProtocolName
 ]
 
+{ #category : 'testing' }
+H2ClientTLSSession class >> isAddress: aServerName [
+	"An IPv6 address has colons, and no name has. OpenSSL 1.1 would also take a name that starts with four numbers for an address."
+
+	| parts |
+	(aServerName includes: $:) ifTrue: [ ^ true ].
+	parts := aServerName splitOn: $..
+	^ parts size = 4 and: [ parts allSatisfy: [ :each | each isAllDigits ] ]
+]
+
 { #category : 'private' }
 H2ClientTLSSession >> acceptsProtocol: aStringOrNil [
 	"HTTP/1.1 is what a server speaks that chooses nothing."
@@ -106,12 +116,8 @@ H2ClientTLSSession >> initializeContext: anH2TLSContext serverName: aString prot
 
 { #category : 'private - opening' }
 H2ClientTLSSession >> isAddress [
-	"An IPv6 address has colons, and no name has. OpenSSL 1.1 would also take a name that starts with four numbers for an address."
 
-	| parts |
-	(serverName includes: $:) ifTrue: [ ^ true ].
-	parts := serverName splitOn: $..
-	^ parts size = 4 and: [ parts allSatisfy: [ :each | each isAllDigits ] ]
+	^ self class isAddress: serverName
 ]
 
 { #category : 'private' }
