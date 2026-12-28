@@ -18,12 +18,15 @@
 # docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
 # Everything else is in a temporary directory, which is removed at the end with all
 # processes. Every server listens on this machine only.
+#
+# On Windows it runs in Git Bash.
 set -euo pipefail
 
 HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
 H2SPEC=2.6.0
 H2SPEC_SHA256_darwin=981cb9f90a6f5e36300063022bd4eb7438d3dcf66d63a146a8541359697d1601
 H2SPEC_SHA256_linux=157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318
+H2SPEC_SHA256_windows=57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697
 NGINX=nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 checks=${*:-hpack h2spec peers nginx random hostile timing memory}
@@ -33,12 +36,26 @@ connections=${CONNECTIONS:-50000}
 requests=${REQUESTS:-100000}
 seed=${SEED:-1}
 
-here=$(cd "$(dirname "$0")" && pwd)
-checkout=$(dirname "$here")
+case $(uname -s) in
+	Darwin) system=darwin ;;
+	MINGW* | MSYS*) system=windows ;;
+	*) system=linux ;;
+esac
+
+# The path of a directory as every program understands it: C:/Users on Windows, where
+# only the shell knows /c/Users.
+path_of() {
+	if [ $system = windows ]; then cygpath -m "$1"; else (cd "$1" && pwd); fi
+}
+# So the shell has no path to translate, and must not take /CN=localhost for one.
+[ $system != windows ] || export MSYS2_ARG_CONV_EXCL='*'
+
+here=$(path_of "$(dirname "$0")")
+checkout=$(path_of "$here/..")
 cache=${HTTP2_CACHE:-$HOME/.cache/pharo-http2}
 mkdir -p "$cache"
-cache=$(cd "$cache" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/pharo-http2.XXXXXX")
+cache=$(path_of "$cache")
+work=$(path_of "$(mktemp -d "${TMPDIR:-/tmp}/pharo-http2.XXXXXX")")
 pids=''
 container=''
 
@@ -156,23 +173,37 @@ checksum() {
 	if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
+# Windows has a tar that reads zip files, and Git Bash has no unzip.
+unpack() {
+	if [ $system = windows ]; then
+		mkdir -p "$2"
+		"$(cygpath -m -S)/tar.exe" -xf "$1" -C "$2"
+	else
+		unzip -q "$1" -d "$2"
+	fi
+}
+
 prepare_pharo() {
+	local vm_system
 	if [ -n "${HTTP2_IMAGE:-}" ]; then
 		vm=${HTTP2_VM:?HTTP2_VM is the VM for HTTP2_IMAGE}
-		vm=$(cd "$(dirname "$vm")" && pwd)/$(basename "$vm")
+		vm=$(path_of "$(dirname "$vm")")/$(basename "$vm")
 		cp "$HTTP2_IMAGE" "$work/image/pharo.image"
 		cp "${HTTP2_IMAGE%.image}.changes" "$work/image/pharo.changes"
 		cp "$(dirname "$HTTP2_IMAGE")"/*.sources "$work/image/"
 	else
+		vm_system=$(uname -s)
+		[ $system != windows ] || vm_system=Windows
 		curl -fsSL --retry 3 -o "$work/image.zip" "https://files.pharo.org/image/$pharo/latest-64.zip"
 		curl -fsSL --retry 3 -o "$work/vm.zip" \
-			"https://files.pharo.org/get-files/$pharo/pharo-vm-$(uname -s)-$(uname -m)-stable.zip"
-		unzip -q "$work/image.zip" -d "$work/image"
-		unzip -q "$work/vm.zip" -d "$work/vm"
+			"https://files.pharo.org/get-files/$pharo/pharo-vm-$vm_system-$(uname -m)-stable.zip"
+		unpack "$work/image.zip" "$work/image"
+		unpack "$work/vm.zip" "$work/vm"
 		mv "$work"/image/*.image "$work/image/pharo.image"
 		mv "$work"/image/*.changes "$work/image/pharo.changes"
-		case $(uname -s) in
-			Darwin) vm=$work/vm/Pharo.app/Contents/MacOS/Pharo ;;
+		case $system in
+			darwin) vm=$work/vm/Pharo.app/Contents/MacOS/Pharo ;;
+			windows) vm=$work/vm/PharoConsole.exe ;;
 			*) vm=$work/vm/pharo ;;
 		esac
 	fi
@@ -238,15 +269,20 @@ check_hpack() {
 }
 
 check_h2spec() {
-	local system=linux sum=$H2SPEC_SHA256_linux h2spec=$cache/h2spec-$H2SPEC
-	[ "$(uname -s)" = Linux ] || system=darwin sum=$H2SPEC_SHA256_darwin
+	local sum=H2SPEC_SHA256_$system h2spec=$cache/h2spec-$H2SPEC archive=h2spec_${system}_amd64.tar.gz
+	[ $system != windows ] || h2spec=$h2spec.exe archive=h2spec_windows_amd64.zip
 	if [ ! -x "$h2spec" ]; then
-		curl -fsSL --retry 3 -o "$work/h2spec.tar.gz" \
-			"https://github.com/summerwind/h2spec/releases/download/v$H2SPEC/h2spec_${system}_amd64.tar.gz"
-		[ "$(checksum "$work/h2spec.tar.gz")" = "$sum" ] || { echo "This is not the h2spec expected" >&2; return 1; }
+		curl -fsSL --retry 3 -o "$work/$archive" \
+			"https://github.com/summerwind/h2spec/releases/download/v$H2SPEC/$archive"
+		[ "$(checksum "$work/$archive")" = "${!sum}" ] || { echo "This is not the h2spec expected" >&2; return 1; }
 		mkdir "$work/h2spec"
-		tar -xzf "$work/h2spec.tar.gz" -C "$work/h2spec"
-		mv "$work/h2spec/h2spec" "$h2spec"
+		if [ $system = windows ]; then
+			unpack "$work/$archive" "$work/h2spec"
+			mv "$work/h2spec/h2spec.exe" "$h2spec"
+		else
+			tar -xzf "$work/$archive" -C "$work/h2spec"
+			mv "$work/h2spec/h2spec" "$h2spec"
+		fi
 	fi
 	serve_pharo
 	h2spec_with "without TLS" "$h2spec" -h localhost -p "$plain" --strict
@@ -331,7 +367,8 @@ check_memory() {
 # The curl of the system, not one that was installed: only that one asks the system.
 check_sites() {
 	local curl=curl
-	[ "$(uname -s)" != Darwin ] || curl=/usr/bin/curl
+	[ $system != darwin ] || curl=/usr/bin/curl
+	[ $system != windows ] || curl=$(cygpath -m -S)/curl.exe
 	within 900 python sites.py "$curl" "$vm" --headless "$(image_for client)" eval
 }
 
