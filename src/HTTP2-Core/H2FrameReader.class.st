@@ -71,8 +71,7 @@ H2FrameReader >> initializeConnection: aConnection transport: aTransport limits:
 	limits := aLimits.
 	bytes := ByteArray new: self class firstSize.
 	start := 1.
-	stop := 0.
-	busyMilliseconds := 0
+	stop := 0
 ]
 
 { #category : 'private' }
@@ -180,7 +179,7 @@ H2FrameReader >> receiveMore: count [
 	"The time in the transport is no work of mine, for some transports wait."
 
 	| received |
-	resumedAt ifNotNil: [ busyMilliseconds := busyMilliseconds + (Time millisecondsSince: resumedAt) ].
+	busyMilliseconds := resumedAt ifNil: [ 0 ] ifNotNil: [ busyMilliseconds + (Time millisecondsSince: resumedAt) ].
 	self makeRoomFor: count.
 	received := transport receiveInto: bytes startingAt: stop + 1.
 	resumedAt := Time millisecondClockValue.

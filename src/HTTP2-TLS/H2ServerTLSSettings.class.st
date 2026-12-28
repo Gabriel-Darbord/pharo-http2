@@ -36,15 +36,16 @@ Class {
 H2ServerTLSSettings >> acceptHTTP11 [
 	"For a server that serves a client without HTTP/2 too"
 
-	acceptsHTTP11 ifTrue: [ ^ self ].
+	self acceptsHTTP11 ifTrue: [ ^ self ].
 	acceptsHTTP11 := true.
 	self forgetContext
 ]
 
 { #category : 'testing' }
 H2ServerTLSSettings >> acceptsHTTP11 [
+	"Settings in an image from before this was known have nil."
 
-	^ acceptsHTTP11
+	^ acceptsHTTP11 ifNil: [ false ]
 ]
 
 { #category : 'clients' }
@@ -103,8 +104,7 @@ H2ServerTLSSettings >> fileStamps [
 H2ServerTLSSettings >> initialize [
 
 	super initialize.
-	clientVerification := #none.
-	acceptsHTTP11 := false
+	clientVerification := #none
 ]
 
 { #category : 'private' }

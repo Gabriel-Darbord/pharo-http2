@@ -394,6 +394,24 @@ H2SecureServerTest >> testServesInEachVersion [
 	self assertEmpty: handshakeErrors
 ]
 
+{ #category : 'tests' }
+H2SecureServerTest >> testSettingsOfAnOlderVersion [
+	"A saved image can have settings, and a server with them, from before HTTP/1.1. They have nil for what is new."
+
+	| settings |
+	settings := server tlsSettings.
+	settings instVarNamed: #acceptsHTTP11 put: nil.
+	self deny: settings acceptsHTTP11.
+	self startServer.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	server stop.
+	settings instVarNamed: #acceptsHTTP11 put: nil.
+	server tlsSettings: settings.
+	self startServer.
+	self connectSpeaking: 'http/1.1' with: [ :context | context offeredProtocols: #( 'http/1.1' ) ].
+	self assertServes
+]
+
 { #category : 'tests - certificate' }
 H2SecureServerTest >> testShowsNoSecret [
 	"Neither the password nor the key is in an object of the image that I can reach."

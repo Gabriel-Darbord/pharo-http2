@@ -66,10 +66,12 @@ H2Server >> answerStream: aStream [
 
 { #category : 'private - TLS' }
 H2Server >> certificates [
-	"An H2ServerCertificates, or nil without TLS. Signals H2TLSError when the first certificate cannot be used."
+	"An H2ServerCertificates, or nil without TLS. Signals H2TLSError when the first certificate cannot be used. The settings can be older than HTTP/1.1 on this port, when the image was saved with them."
 
 	tlsSettings ifNil: [ ^ nil ].
-	^ certificates ifNil: [ certificates := H2ServerCertificates settings: tlsSettings ]
+	^ certificates ifNil: [
+			  tlsSettings acceptHTTP11.
+			  certificates := H2ServerCertificates settings: tlsSettings ]
 ]
 
 { #category : 'requests' }
@@ -405,8 +407,10 @@ H2Server >> serveConnectionsOn: listeningSocket [
 H2Server >> start [
 	"A wrong certificate is told here, and not to the first client."
 
-	certificates := tlsSettings ifNotNil: [ :settings | H2ServerCertificates settings: settings ].
-	self makeRoomForSockets.
+	certificates := nil.
+	self
+		certificates;
+		makeRoomForSockets.
 	super start.
 	self watchCertificates
 ]
@@ -467,7 +471,6 @@ H2Server >> tlsSettings [
 H2Server >> tlsSettings: anH2ServerTLSSettings [
 	"Counts for new connections. nil turns TLS off."
 
-	anH2ServerTLSSettings ifNotNil: [ :settings | settings acceptHTTP11 ].
 	tlsSettings := anH2ServerTLSSettings.
 	certificates := nil.
 	self isRunning ifTrue: [ self watchCertificates ]
