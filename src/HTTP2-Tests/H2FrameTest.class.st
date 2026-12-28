@@ -89,6 +89,26 @@ H2FrameTest >> testPaddingCounts [
 ]
 
 { #category : 'tests' }
+H2FrameTest >> testReaderLetsLowerPrioritiesRun [
+	"This test has a lower priority than the reader, as the handlers have. When it goes on before all frames are read, the reader has let it."
+
+	| ends ping reader isDone process |
+	ends := H2MemoryTransport pair.
+	ping := #[ 0 0 8 6 0 0 0 0 0 0 0 0 0 0 0 0 0 ].
+	ends first
+		send: (ByteArray streamContents: [ :stream | 100000 timesRepeat: [ stream nextPutAll: ping ] ])
+		count: 100000 * ping size
+		within: 1.
+	reader := H2FrameReader connection: nil transport: ends second limits: H2Limits new.
+	isDone := false.
+	process := [
+		           100000 timesRepeat: [ reader next ].
+		           isDone := true ] forkAt: Processor activePriority + 1.
+	self deny: isDone.
+	process terminate
+]
+
+{ #category : 'tests' }
 H2FrameTest >> testRecordsShowNoContent [
 
 	| record |

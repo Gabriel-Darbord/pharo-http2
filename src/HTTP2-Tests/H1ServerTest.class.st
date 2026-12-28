@@ -24,6 +24,13 @@ H1ServerTest >> newOldClient [
 ]
 
 { #category : 'helpers' }
+H1ServerTest >> noAnswer [
+	"What the client signals when the connection ends before an answer. Some versions of Zinc then read an empty first line."
+
+	^ ConnectionClosed , NetworkError , ZnUnknownHttpVersion
+]
+
+{ #category : 'helpers' }
 H1ServerTest >> post: aByteArray [
 	"Answers the code of the answer. The server closes a connection whose body it did not read."
 
@@ -69,13 +76,13 @@ H1ServerTest >> testHandlerFails [
 	self assert: oldClient get equals: 'better'
 ]
 
-{ #category : 'tests - limits' }
+{ #category : 'tests - end' }
 H1ServerTest >> testMaximumConnections [
 	"The connections of both protocols count together."
 
 	server limits maximumConnections: 1.
 	client get: '/'.
-	self should: [ self post: #[ 1 ] ] raise: ConnectionClosed , NetworkError.
+	self should: [ self post: #[ 1 ] ] raise: self noAnswer.
 	client close.
 	self waitUntil: [ server connections isEmpty ].
 	self assert: (self post: #[ 1 ]) equals: 200
@@ -191,6 +198,6 @@ H1ServerTest >> testTimeLimitOfARequest [
 			[
 				oldClient get.
 				self assert: oldClient response code >= 500 ]
-				on: ConnectionClosed , NetworkError
+				on: self noAnswer
 				do: [ :error | nil ] ] timeToRun < 800 milliSeconds
 ]

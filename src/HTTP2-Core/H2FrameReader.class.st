@@ -4,6 +4,9 @@ I read the frames of a connection, one after the other. I refuse a frame that is
 A block that never ends would fill the memory (CVE-2024-27316). So the limits of the connection say how large it can be, and in how many CONTINUATION frames it can come.
 
 When nothing has come yet I ask the connection to wait, for it knows how long.
+
+- busySince: when I last had to wait for the other side, or gave the processor away.
+
 "
 Class {
 	#name : 'H2FrameReader',
@@ -15,7 +18,8 @@ Class {
 		'bytes',
 		'start',
 		'stop',
-		'startedAt'
+		'startedAt',
+		'busySince'
 	],
 	#category : 'HTTP2-Core-Connection',
 	#package : 'HTTP2-Core',
@@ -47,6 +51,17 @@ H2FrameReader >> available [
 	^ stop - start + 1
 ]
 
+{ #category : 'private' }
+H2FrameReader >> giveWay [
+	"The other side is faster than I am, so I never wait for it. The other connections and the process that writes get their turn here. The handlers have a lower priority than I have. So after 20 ms they get some time too, half as much as I had."
+
+	| spent |
+	spent := Time millisecondsSince: busySince.
+	spent < 20 ifTrue: [ ^ Processor yield ].
+	(spent // 2 min: 50) milliSeconds wait.
+	busySince := Time millisecondClockValue
+]
+
 { #category : 'initialization' }
 H2FrameReader >> initializeConnection: aConnection transport: aTransport limits: aLimits [
 
@@ -56,7 +71,8 @@ H2FrameReader >> initializeConnection: aConnection transport: aTransport limits:
 	limits := aLimits.
 	bytes := ByteArray new: self class firstSize.
 	start := 1.
-	stop := 0
+	stop := 0.
+	busySince := Time millisecondClockValue
 ]
 
 { #category : 'private' }
@@ -154,16 +170,16 @@ H2FrameReader >> readRestOf: aHeadersFrame [
 
 { #category : 'private' }
 H2FrameReader >> receiveMore: count [
-	"The other side can be faster than we are. Then I never wait, so the other connections and the process that writes get their turn here."
 
 	| received |
 	self makeRoomFor: count.
 	received := transport receiveInto: bytes startingAt: stop + 1.
 	stop := stop + received.
-	received > 0 ifTrue: [ ^ Processor yield ].
+	received > 0 ifTrue: [ ^ self giveWay ].
 	transport isOpen ifFalse: [ H2TransportError signal: 'The other side has closed the connection' ].
 	(startedAt isNil and: [ self available > 0 ]) ifTrue: [ startedAt := Time millisecondClockValue ].
-	connection waitForInput
+	connection waitForInput.
+	busySince := Time millisecondClockValue
 ]
 
 { #category : 'private' }

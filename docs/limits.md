@@ -96,7 +96,8 @@ different there:
   for the rest of its headers, and `idleSeconds` the time between two requests.
 - There is no PING, so `keepAliveSeconds` has no meaning.
 - A body can come in chunks of one byte, as it can come in DATA frames of one byte. No limit
-  ends such a body: it takes no memory, and the other clients do not wait for it.
+  ends such a body: it takes no memory. A connection that sends without a pause stops reading now
+  and then, so the handlers of the other clients get their turn.
 
 ## Known attacks
 

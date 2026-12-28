@@ -14,11 +14,13 @@ Class {
 
 { #category : 'helpers' }
 H2SystemTrustTest >> assertRefuses: aBlock because: aString [
+	"The versions of OpenSSL do not write their reasons with the same capitals."
 
 	self
 		should: aBlock
 		raise: H2TLSError
-		withExceptionDo: [ :error | self assert: (error messageText includesSubstring: aString) description: error messageText ]
+		withExceptionDo: [ :error |
+		self assert: (error messageText includesSubstring: aString caseSensitive: false) description: error messageText ]
 ]
 
 { #category : 'helpers' }
