@@ -5,7 +5,9 @@
 #   PHARO=130 checks/run.sh h2spec   one of them, on Pharo 13
 #
 # The checks: hpack h2spec peers nginx random hostile timing memory
-# and sites, which needs the Internet and runs only when it is named
+#
+# Two more run only when they are named: tests, which are those of the image, and sites,
+# which needs the Internet
 #
 # It downloads the newest image and VM of that Pharo. To use others:
 #
@@ -14,7 +16,7 @@
 # The image is copied and not changed. EXCHANGES, CONNECTIONS and REQUESTS are how
 # many the checks random, hostile and memory make, SEED begins their random numbers.
 #
-# Needs curl with HTTP/2, git, openssl, unzip and uv (https://docs.astral.sh/uv/), and
+# Needs curl with HTTP/2 (or its path in $CURL), git, openssl, unzip and uv (https://docs.astral.sh/uv/), and
 # docker for nginx. Downloads are kept in ~/.cache/pharo-http2 (or $HTTP2_CACHE).
 # Everything else is in a temporary directory, which is removed at the end with all
 # processes. Every server listens on this machine only.
@@ -35,6 +37,7 @@ exchanges=${EXCHANGES:-10000}
 connections=${CONNECTIONS:-50000}
 requests=${REQUESTS:-100000}
 seed=${SEED:-1}
+curl=${CURL:-curl}
 
 case $(uname -s) in
 	Darwin) system=darwin ;;
@@ -45,7 +48,7 @@ esac
 # The path of a directory as every program understands it: C:/Users on Windows, where
 # only the shell knows /c/Users.
 path_of() {
-	if [ $system = windows ]; then cygpath -m "$1"; else (cd "$1" && pwd); fi
+	if [ $system = windows ]; then cygpath -am "$1"; else (cd "$1" && pwd); fi
 }
 # So the shell has no path to translate, and must not take /CN=localhost for one.
 [ $system != windows ] || export MSYS2_ARG_CONV_EXCL='*'
@@ -212,7 +215,7 @@ prepare_pharo() {
 		baseline: 'HTTP2';
 		repository: 'tonel://$checkout/src';
 		onConflictUseIncoming;
-		load: 'checks'.
+		load: 'all'.
 		SystemVersion current asString" >"$work/load.log" || {
 		tail -60 "$work/load.log" >&2
 		return 1
@@ -255,13 +258,17 @@ python() {
 
 # --- The checks
 
+check_tests() {
+	within 900 "$vm" --headless "$(image_for client)" test --fail-on-failure HTTP2-HPACK-Tests HTTP2-Tests
+}
+
 check_hpack() {
 	local cases=$cache/hpack-test-case-$HPACK_CASES
 	if [ ! -d "$cases" ]; then
 		git init -q "$work/cases"
 		git -C "$work/cases" fetch -q --depth 1 https://github.com/http2jp/hpack-test-case "$HPACK_CASES"
 		git -C "$work/cases" checkout -q FETCH_HEAD
-		mv "$work/cases" "$cases"
+		cp -R "$work/cases" "$cases" # Windows can refuse to move what git has just written.
 	fi
 	client 600 "(HPACKStories in: '$cases' asFileReference) checkDecoder"
 	client 300 "((HPACKStories in: '$cases' asFileReference) writeEncodedTo: '$work/encoded' asFileReference) asString , ' blocks written'"
@@ -311,10 +318,10 @@ check_curl() {
 	local url=$1 version
 	shift
 	head -c 5000000 /dev/urandom >"$work/sent"
-	version=$(curl -fsS --max-time 60 "$@" --data-binary "@$work/sent" -o "$work/received" -w '%{http_version}' "$url/echo")
+	version=$("$curl" -fsS --max-time 60 "$@" --data-binary "@$work/sent" -o "$work/received" -w '%{http_version}' "$url/echo")
 	cmp "$work/sent" "$work/received"
 	[ "$version" = 2 ] || { echo "curl spoke HTTP/$version" >&2; return 1; }
-	echo "$(curl --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p'), ${url%%:*}: 5 MB in both directions"
+	echo "$("$curl" --version | sed -n '1s/^\(curl [^ ]*\).*\(nghttp2[^ ]*\).*/\1 with \2/p'), ${url%%:*}: 5 MB in both directions"
 }
 
 check_nginx() {
@@ -325,7 +332,7 @@ check_nginx() {
 	port_of() { docker port "$container" "$1" | sed -n '1s/.*://p'; }
 	plain_port=$(port_of 8080) tls_port=$(port_of 8443) old_port=$(port_of 8444)
 	for _ in $(seq 100); do
-		curl -fsS --http2-prior-knowledge -o /dev/null "http://localhost:$plain_port/hello" 2>/dev/null && break
+		"$curl" -fsS --http2-prior-knowledge -o /dev/null "http://localhost:$plain_port/hello" 2>/dev/null && break
 		sleep 0.1
 	done
 	client 300 "(H2NginxCheck authorities: '$certificate')
@@ -366,7 +373,7 @@ check_memory() {
 
 # The curl of the system, not one that was installed: only that one asks the system.
 check_sites() {
-	local curl=curl
+	local curl=$curl
 	[ $system != darwin ] || curl=/usr/bin/curl
 	[ $system != windows ] || curl=$(cygpath -m -S)/curl.exe
 	within 900 python sites.py "$curl" "$vm" --headless "$(image_for client)" eval

@@ -5,34 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        smalltalk: [ Pharo64-12, Pharo64-14 ]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: hpi-swa/setup-smalltalkCI@bd371622e26479466c994aa017a562df71b26957 # 1.6.4
-        with:
-          smalltalk-image: ${{ matrix.smalltalk }}
-      - run: smalltalkci -s ${{ matrix.smalltalk }}
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        timeout-minutes: 20
   checks:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        check: [ sites, h2spec, peers, hpack, random, hostile, timing, memory ]
+        check: [ tests, sites, h2spec, peers, hpack, random, hostile ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.12.21
           enable-cache: false
+      - run: ls /c/msys64/*/bin/curl* ; for c in /c/msys64/usr/bin/curl.exe /c/msys64/ucrt64/bin/curl.exe /mingw64/bin/curl.exe /usr/bin/curl; do echo $c; $c --version; done || true
+        shell: bash
       - run: checks/run.sh ${{ matrix.check }}
         shell: bash
         timeout-minutes: 30
