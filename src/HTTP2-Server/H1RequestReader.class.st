@@ -81,6 +81,13 @@ H1RequestReader >> isFinished [
 ]
 
 { #category : 'testing' }
+H1RequestReader >> isForConnection: aName [
+	"Whether the Connection headers of this request name it. When a new version is loaded in the middle of a request, nobody has kept them, and I have nil."
+
+	^ connectionOptions isNotNil and: [ connectionOptions includes: aName ]
+]
+
+{ #category : 'testing' }
 H1RequestReader >> isFull [
 	"Whether enough of the next request waits already."
 
@@ -186,7 +193,7 @@ H1RequestReader >> nextTrailers [
 	[ (line := self nextHeadLine) isEmpty ] whileFalse: [
 			| field |
 			field := H1RequestHead fieldIn: line.
-			(connectionOptions includes: field key) ifFalse: [ trailers add: (HPACKHeader name: field key value: field value) ] ].
+			(self isForConnection: field key) ifFalse: [ trailers add: (HPACKHeader name: field key value: field value) ] ].
 	isBodyOver := true.
 	startedAt := nil.
 	^ trailers ifEmpty: [ H2DataFrame streamId: streamId bytes: #[  ] endStream: true ] ifNotEmpty: [ self frameOf: trailers ]

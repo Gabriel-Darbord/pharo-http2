@@ -52,6 +52,13 @@ H2ServerConnection >> acceptHTTP11 [
 	acceptsHTTP11 := true
 ]
 
+{ #category : 'testing' }
+H2ServerConnection >> acceptsHTTP11 [
+	"A connection from before a version that knows this was loaded has nil."
+
+	^ acceptsHTTP11 ifNil: [ false ]
+]
+
 { #category : 'accessing' }
 H2ServerConnection >> budget [
 	"The bytes that the bodies of my requests hold, or are to hold."
@@ -215,7 +222,7 @@ H2ServerConnection >> openTransport [
 				(failure isNil or: [ failure code ~= H2ErrorCode noError ]) ifTrue: [
 					server handshakeOf: self failedBecause: (failure ifNil: [ error ]) ].
 				error pass ].
-	(acceptsHTTP11 and: [ self isClientModern not ]) ifTrue: [ self giveTransportAway ]
+	(self acceptsHTTP11 and: [ self isClientModern not ]) ifTrue: [ self giveTransportAway ]
 ]
 
 { #category : 'running' }

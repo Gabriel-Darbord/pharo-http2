@@ -787,6 +787,21 @@ H1ServerConnectionTest >> testStop [
 ]
 
 { #category : 'tests' }
+H1ServerConnectionTest >> testTrailersOfARequestOfAnOlderVersion [
+	"The version that read the headers of this request did not keep what Connection says, and has nil for it."
+
+	| reader |
+	self serveEcho.
+	self send: 'POST /1 HTTP/1.1|Host: a|Transfer-Encoding: chunked||1|a|'.
+	self waitUntil: [ seen isNotEmpty ].
+	reader := (connection instVarNamed: #successor) instVarNamed: #reader.
+	reader instVarNamed: #connectionOptions put: nil.
+	self send: '1|b|0|X-End: 1||GET /2 HTTP/1.1|Host: a||'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 10||POST /1 ab'.
+	self assertAnswer: 'HTTP/1.1 200 OK|content-length: 7||GET /2 '
+]
+
+{ #category : 'tests' }
 H1ServerConnectionTest >> testTrailersOfTheAnswer [
 	"They need chunks, so the length does not count any more."
 
