@@ -27,9 +27,6 @@ set -euo pipefail
 
 HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
 H2SPEC=2.6.0
-H2SPEC_SHA256_darwin=981cb9f90a6f5e36300063022bd4eb7438d3dcf66d63a146a8541359697d1601
-H2SPEC_SHA256_linux=157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318
-H2SPEC_SHA256_windows=57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697
 NGINX=nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 checks=${*:-hpack h2spec peers nginx random hostile timing memory}
@@ -349,12 +346,18 @@ check_hpack() {
 }
 
 check_h2spec() {
-	local sum=H2SPEC_SHA256_$system h2spec=$cache/h2spec-$H2SPEC archive=h2spec_${system}_amd64.tar.gz
-	[ $system != windows ] || h2spec=$h2spec.exe archive=h2spec_windows_amd64.zip
+	local sum h2spec=$cache/h2spec-$H2SPEC archive=h2spec_${system}_amd64.tar.gz
+	case $system in
+		darwin) sum=981cb9f90a6f5e36300063022bd4eb7438d3dcf66d63a146a8541359697d1601 ;;
+		windows)
+			h2spec=$h2spec.exe archive=h2spec_windows_amd64.zip
+			sum=57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697 ;;
+		*) sum=157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318 ;;
+	esac
 	if [ ! -x "$h2spec" ]; then
 		curl -fsSL --retry 3 -o "$work/$archive" \
 			"https://github.com/summerwind/h2spec/releases/download/v$H2SPEC/$archive"
-		[ "$(checksum "$work/$archive")" = "${!sum}" ] || { echo "This is not the h2spec expected" >&2; return 1; }
+		[ "$(checksum "$work/$archive")" = "$sum" ] || { echo "This is not the h2spec expected" >&2; return 1; }
 		mkdir "$work/h2spec"
 		if [ $system = windows ]; then
 			unpack "$work/$archive" "$work/h2spec"
@@ -392,11 +395,13 @@ check_peers() {
 }
 
 # With this option, curl has to speak this version and to get the answers that are right.
+# What begins with @ or has braces is in a file, for the curl of MSYS2 would expand it.
 check_curl() {
 	local url=$1 expected=$2 option=$3 version
 	head -c 5000000 /dev/urandom >"$work/sent"
-	version=$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" --data-binary "@$work/sent" \
-		-o "$work/received" -w '%{http_version}' "$url/echo")
+	printf 'data-binary = "@%s"\nwrite-out = "%%{http_version}"\n' "$work/sent" >"$work/curl.config"
+	version=$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" -K "$work/curl.config" \
+		-o "$work/received" "$url/echo")
 	cmp "$work/sent" "$work/received"
 	[ "$version" = "$expected" ] || { echo "curl $option spoke HTTP/$version" >&2; return 1; }
 	[ "$("$curl" -fsS --max-time 60 "$option" --cacert "$certificate" "$url/")" = Hello ]

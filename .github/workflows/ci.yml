@@ -59,13 +59,45 @@ jobs:
           PHARO: ${{ matrix.pharo }}
         timeout-minutes: 45
 
+  # The systems where the client asks the system which certificates it trusts.
+  # smalltalkCI does not run on Windows, so the script of the checks runs the
+  # tests. The check trust changes whom the runner trusts.
+  systems:
+    needs: changes
+    if: needs.changes.outputs.pharo == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, pharo: 140, checks: tests trust }
+          - { os: windows, pharo: 120, checks: tests }
+          - { os: windows, pharo: 130, checks: tests }
+          - { os: windows, pharo: 140, checks: tests trust }
+          - { os: windows, pharo: 140, checks: h2spec peers hpack random }
+          - { os: windows, pharo: 140, checks: hostile }
+    runs-on: ${{ matrix.os }}-latest
+    name: "${{ matrix.os }}, Pharo ${{ matrix.pharo }}: ${{ matrix.checks }}"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.12.21
+          enable-cache: false
+      - run: checks/run.sh ${{ matrix.checks }}
+        shell: bash
+        env:
+          PHARO: ${{ matrix.pharo }}
+          # The curl of Windows does not speak HTTP/2.
+          CURL: ${{ matrix.os == 'windows' && 'C:/msys64/usr/bin/curl.exe' || 'curl' }}
+        timeout-minutes: 45
+
   # The one check to require: it passes when every job above passed, or was
   # skipped because the change touches nothing it reads. A skipped matrix job
   # reports under its unexpanded name, so requiring the matrix's own names
   # would wait forever.
   gate:
     name: All jobs passed
-    needs: [changes, build, checks]
+    needs: [changes, build, checks, systems]
     if: always()
     runs-on: ubuntu-latest
     steps:
